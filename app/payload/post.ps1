@@ -2,7 +2,7 @@ New-Item -ItemType Directory C:\ProgramData\WhatOS -Force | Out-Null
 if((Test-Path C:\Windows\WhatOS\tweaks.json) -and -not (Test-Path C:\ProgramData\WhatOS\tweaks.json)){ Copy-Item C:\Windows\WhatOS\tweaks.json C:\ProgramData\WhatOS\ }
 if(Test-Path 'C:\Program Files\WhatOS\WhatOS.exe'){
  $sh=(New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\WhatOS.lnk"); $sh.TargetPath='C:\Program Files\WhatOS\WhatOS.exe'; $sh.Save()
- $a=New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Windows\WhatOS\update-check.ps1'
+ $a=New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\WhatOS\update-check.ps1'
  $tr=@((New-ScheduledTaskTrigger -Daily -At 12:00), (New-ScheduledTaskTrigger -AtLogOn)); $tr[1].Delay='PT10M'
  Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action $a -Trigger $tr -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users') -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null
  "update check task $([bool](Get-ScheduledTask -TaskName WhatOSUpdateCheck -EA 0))" | Add-Content C:\whatos-post.txt
@@ -46,7 +46,7 @@ if ((Test-Path C:\Windows\WhatOS\updates.ps1) -and -not (Test-Path C:\Users\Publ
 if ((Test-Path C:\Windows\WhatOS\apps.txt) -and -not (Test-Path C:\Users\Public\WhatOS\apps.done) -and -not (Get-ScheduledTask -TaskName WhatOSApps -EA 0)) {
     New-Item -ItemType Directory C:\Users\Public\WhatOS -Force | Out-Null
     icacls C:\Users\Public\WhatOS /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-    $a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Windows\WhatOS\apps.ps1 -Mode admin'
+    $a = New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\WhatOS\apps.ps1 -Mode admin'
     $p = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Administrators' -RunLevel Highest
     Register-ScheduledTask -TaskName WhatOSApps -Action $a -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $p -Force | Out-Null
     "apps task $([bool](Get-ScheduledTask -TaskName WhatOSApps -EA 0))" | Add-Content C:\whatos-post.txt
