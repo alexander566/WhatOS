@@ -1316,8 +1316,8 @@
    ],
    "page": "tweaks",
    "level": "Safe",
-   "rec": false,
-   "expert": true
+   "rec": true,
+   "expert": false
   },
   {
    "id": "thispc",

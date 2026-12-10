@@ -171,6 +171,7 @@ reg add "HKLM\DU\Control Panel\Desktop" /v WallPaper /t REG_SZ /d C:\Windows\Web
 reg add "HKLM\DU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d 10 /f >nul
 reg add "HKLM\DU\Software\Microsoft\Windows\Shell\Bags\1\Desktop" /v IconSize /t REG_DWORD /d 32 /f >nul
+reg add HKLM\DU\Software\Microsoft\Windows\CurrentVersion\Search /v SearchboxTaskbarMode /t REG_DWORD /d 1 /f >nul
 reg unload HKLM\DU >nul
 echo default user hive done
 
