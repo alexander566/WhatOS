@@ -91,6 +91,8 @@ reg add HKLM\OS\Classes\whatos /ve /t REG_SZ /d "URL:WhatOS" /f >nul
 reg add HKLM\OS\Classes\whatos /v "URL Protocol" /t REG_SZ /d "" /f >nul
 reg add HKLM\OS\Classes\whatos\shell\open\command /ve /t REG_SZ /d "\"C:\Program Files\WhatOS\WhatOSLink.exe\" \"%%1\"" /f >nul
 reg add HKLM\OS\Microsoft\Windows\CurrentVersion\Themes /v InstallTheme /t REG_EXPAND_SZ /d "%%SystemRoot%%\Resources\Themes\whatos.theme" /f >nul
+reg add HKLM\OS\Microsoft\Windows\CurrentVersion\Themes /v InstallThemeDark /t REG_EXPAND_SZ /d "%%SystemRoot%%\Resources\Themes\whatos.theme" /f >nul
+reg add HKLM\OS\Microsoft\Windows\CurrentVersion\Themes /v InstallThemeLight /t REG_EXPAND_SZ /d "%%SystemRoot%%\Resources\Themes\whatos.theme" /f >nul
 set RM=HKLM\OS\Classes\DesktopBackground\Shell\WhatOSClearRAM
 reg add %RM% /v MUIVerb /t REG_SZ /d "Clear RAM" /f >nul
 reg add %RM% /v Icon /t REG_SZ /d "C:\Program Files\WhatOS\WhatOSRam.exe,0" /f >nul
@@ -168,6 +170,7 @@ reg add %C%\Themes\Personalize /v SystemUsesLightTheme /t REG_DWORD /d 0 /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v WallPaper /t REG_SZ /d C:\Windows\Web\Wallpaper\WhatOS\whatos.jpg /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d 10 /f >nul
+reg add "HKLM\DU\Software\Microsoft\Windows\Shell\Bags\1\Desktop" /v IconSize /t REG_DWORD /d 32 /f >nul
 reg unload HKLM\DU >nul
 echo default user hive done
 

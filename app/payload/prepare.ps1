@@ -315,7 +315,7 @@ if ($whatos) {
     $map = @{ 'Photos' = 'Photos'; 'Notepad' = 'Notepad'; 'Snipping Tool' = 'ScreenSketch'; 'Terminal' = 'WindowsTerminal'; 'Calculator' = 'WindowsCalculator'; 'Paint' = 'Paint'; 'Camera' = 'WindowsCamera' }
     foreach ($a in @($picks.apps.winapps)) { if ($map[$a]) { $keep += $map[$a] } }
     $edge = if (@($picks.apps.browser) -contains 'Edge') { '1' } else { '0' }
-    $ids = @{ 'Chrome' = 'Google.Chrome|admin'; 'Firefox' = 'Mozilla.Firefox|admin'; 'Brave' = 'Brave.Brave|admin'; 'Opera GX' = 'Opera.OperaGX|admin'
+    $ids = @{ 'Chrome' = 'https://dl.google.com/chrome/install/latest/chrome_installer.exe|admin|Chrome|/silent /install'; 'Firefox' = 'Mozilla.Firefox|admin'; 'Brave' = 'Brave.Brave|admin'; 'Opera GX' = 'Opera.OperaGX|admin'
         '7-Zip' = '7zip.7zip|admin'; 'WinRAR' = 'RARLab.WinRAR|admin'; 'NanaZip' = 'M2Team.NanaZip|admin'
         'Steam' = 'Valve.Steam|admin'; 'Epic' = 'EpicGames.EpicGamesLauncher|admin'; 'EA app' = 'ElectronicArts.EADesktop|admin'; 'Ubisoft' = 'Ubisoft.Connect|admin'; 'Battle.net' = 'Blizzard.BattleNet|admin'; 'Xbox' = '9MV0B5HZVK9Z|admin'
         'Discord' = 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64|user|Discord|-s'; 'Telegram' = 'Telegram.TelegramDesktop|admin'; 'WhatsApp' = '9NKSQGP7F2NH|admin'; 'LINE' = 'https://desktop.line-scdn.net/win/new/LineInst.exe|user|LINE|RUNONCE'

@@ -62,8 +62,28 @@ for ($k = 0; $k -lt 120 -and -not $wg -and $list.Count; $k++) {
     Start-Sleep 5
 }
 W "winget $wg"
+$fb = @{
+    'Google.Chrome' = 'https://dl.google.com/chrome/install/latest/chrome_installer.exe|/silent /install'
+    'Mozilla.Firefox' = 'https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US|/S'
+    'Brave.Brave' = 'https://laptop-updates.brave.com/latest/winx64|--install --silent --system-level'
+    'Valve.Steam' = 'https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe|/S'
+    'EpicGames.EpicGamesLauncher' = 'https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi|msi'
+    'Telegram.TelegramDesktop' = 'https://telegram.org/dl/desktop/win64|/VERYSILENT /NORESTART'
+    'Opera.OperaGX' = 'https://net.geo.opera.com/opera_gx/stable/windows|/silent /allusers=1 /launchbrowser=0'
+}
+function Direct($url, $a, $name) {
+    try {
+        $f = "$env:TEMP\whatos-fb-$($name -replace '[^A-Za-z0-9]','').$(if ($a -eq 'msi') { 'msi' } else { 'exe' })"
+        (New-Object Net.WebClient).DownloadFile($url, $f)
+        $p = if ($a -eq 'msi') { Start-Process msiexec.exe "/i `"$f`" /qn /norestart" -PassThru } else { Start-Process $f -ArgumentList $a -PassThru }
+        $null = $p.Handle
+        if (-not $p.WaitForExit(900000)) { $p | Stop-Process -Force -EA 0; W "$name direct timed out"; return }
+        W "$name direct exit $($p.ExitCode)"
+    } catch { W "$name direct failed: $($_.Exception.Message)" }
+}
 if ($wg -and $list.Count) {
     & $wg source update 2>&1 | Out-Null
+    if ($list -match '^[0-9A-Z]{12}\|') { & $wg settings --enable BypassCertificatePinningForMicrosoftStore 2>&1 | Out-Null; W 'store pinning bypass on' }
     $q = New-Object System.Collections.Queue
     for ($i = 0; $i -lt $list.Count; $i++) { $q.Enqueue(@{ l = $list[$i]; n = $i + 1; t = 0 }) }
     $run = @(); $fail = @(); $ok = 0
@@ -103,9 +123,23 @@ if ($wg -and $list.Count) {
             $null = $p.Handle
             if (-not $p.WaitForExit(900000)) { $p | Stop-Process -Force -EA 0; W "$($j.name) retry timed out"; continue }
             W "$($j.name) ($($j.id)) retry exit $($p.ExitCode)"
+            if ($p.ExitCode -and $fb[$j.id]) { $u, $a = $fb[$j.id] -split '\|', 2; St "Installing $($j.name) from its own site"; Direct $u $a $j.name }
         }
     }
 } elseif ($list.Count) { W 'winget not available, apps skipped' }
+$arp = @(Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*, HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -EA 0 | % { $_.DisplayName } | ? { $_ })
+$miss = @()
+foreach ($l in @(Get-Content C:\Windows\WhatOS\apps.txt -EA 0 | ? { $_ -match "\|$Mode\|" })) {
+    $f = $l -split '\|'
+    if ($f[0] -match '^https?://') { $id = $null; $name = $f[2] } else { $id = $f[0]; $name = $f[2] }
+    $have = $false
+    if ($id -and $wg) { & $wg list --id $id -e --accept-source-agreements 2>&1 | Out-Null; $have = -not $LASTEXITCODE }
+    if (-not $have) { $have = [bool]($arp -match ('\b' + [regex]::Escape($name) + '\b')) }
+    if (-not $have -and $name -eq 'Xbox') { $have = [bool](Get-AppxPackage Microsoft.GamingApp -EA 0) }
+    if (-not $have) { $miss += $name }
+}
+W "missing: $($miss -join ', ')"
+if ($miss.Count) { Add-Content "$d\apps.failed" $miss } 
 if ($Mode -eq 'admin') {
     try {
         $v = Get-CimInstance Win32_VideoController | ? { $_.PNPDeviceID -match 'VEN_10DE' } | select -First 1

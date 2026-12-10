@@ -81,6 +81,8 @@ if(Test-Path "$d\apps.txt"){
   while(-not $u.HasExited){ $m=Get-Content "$st\apps.status" -EA 0 | select -First 1; if($m){ Say $m }; Pump 1000 }
   "apps user done" | Add-Content $l
  }
+ $miss=@(Get-Content "$st\apps.failed" -EA 0 | ? { $_ })
+ if($miss.Count){ Say ("Not installed: " + ($miss -join ', ') + ". Open WhatOS > Apps to try again."); Pump 20000 }
 }
 Step 'Finish'
 Say 'Restarting'
@@ -89,6 +91,18 @@ $o="$st\verify.txt"
 "defdir $(Test-Path 'C:\Program Files\Windows Defender') edge $(Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") webview2 $(Test-Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView")" | Add-Content $o
 Get-Content "$st\apps-*.log" -EA 0 | Add-Content $o
 if(Test-Path "$d\report.url"){ try { $u=(Get-Content "$d\report.url" | select -First 1).Trim(); $b=(Get-Content $o, $l, "$st\updates.log", "$st\apps-*.log", "$d\edge.log", C:\whatos-post.txt -EA 0 | Out-String); Invoke-WebRequest $u -Method Post -Body $b -UseBasicParsing -TimeoutSec 20 | Out-Null } catch {} }
+try {
+ $wp='C:\Windows\Web\Wallpaper\WhatOS\whatos.jpg'
+ if(Test-Path $wp){
+  Set-ItemProperty 'HKCU:\Control Panel\Desktop' WallPaper $wp; Set-ItemProperty 'HKCU:\Control Panel\Desktop' WallpaperStyle '10'; Set-ItemProperty 'HKCU:\Control Panel\Desktop' TileWallpaper '0'
+  Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int SystemParametersInfo(int a,int b,string c,int d);'
+  "wallpaper $([W.P]::SystemParametersInfo(20,0,$wp,3))" | Add-Content $l
+ }
+ Stop-Process -Name explorer -Force -EA 0; Start-Sleep 1
+ New-Item 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop' -Force -EA 0 | Out-Null
+ Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop' IconSize 32 -Type DWord
+ "icons small" | Add-Content $l
+} catch { "desktop: $($_.Exception.Message)" | Add-Content $l }
 Set-Content "$st\prep.done" (Get-Date)
 Pump 2000
 shutdown /r /t 3
