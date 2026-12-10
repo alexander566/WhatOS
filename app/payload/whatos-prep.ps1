@@ -98,9 +98,9 @@ try {
   Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int SystemParametersInfo(int a,int b,string c,int d);'
   "wallpaper $([W.P]::SystemParametersInfo(20,0,$wp,3))" | Add-Content $l
  }
- Stop-Process -Name explorer -Force -EA 0; Start-Sleep 1
  New-Item 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop' -Force -EA 0 | Out-Null
  Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop' IconSize 32 -Type DWord
+ Stop-Process -Name explorer -Force -EA 0; Start-Sleep 3
  "icons small" | Add-Content $l
 } catch { "desktop: $($_.Exception.Message)" | Add-Content $l }
 Set-Content "$st\prep.done" (Get-Date)
