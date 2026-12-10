@@ -168,6 +168,25 @@ if ($Mode -eq 'admin') {
         }
     } catch { W "nvidia driver: $($_.Exception.Message)" }
     if (Test-Path C:\Windows\WhatOS\keep.ps1) { St 'Adding your kept games'; try { & C:\Windows\WhatOS\keep.ps1 } catch { W "keep: $($_.Exception.Message)" } }
+    try {
+        $br = @{ 'Chrome' = 'ChromeHTML'; 'Firefox' = 'FirefoxURL-308046B0AF4A39CB'; 'Brave' = 'BraveHTML' }
+        $pick = @(Get-Content C:\Windows\WhatOS\apps.txt -EA 0 | % { ($_ -split '\|')[2] } | ? { $br[$_] }) | select -First 1
+        $pid2 = if ($pick) { $br[$pick] }
+        if ($pid2 -and (Test-Path "Registry::HKEY_CLASSES_ROOT\$pid2")) {
+            $hp = if ($pick -eq 'Firefox') { 'FirefoxHTML-308046B0AF4A39CB' } else { $pid2 }
+            $rows = foreach ($r in @(@('.htm', $hp), @('.html', $hp), @('http', $pid2), @('https', $pid2))) { '  <Association Identifier="' + $r[0] + '" ProgId="' + $r[1] + '" ApplicationName="' + $pick + '" />' }
+            $x = @('<?xml version="1.0" encoding="UTF-8"?>', '<DefaultAssociations>') + $rows + @('</DefaultAssociations>')
+            Set-Content C:\Windows\WhatOS\assoc.xml $x -Encoding UTF8
+            New-Item HKLM:\SOFTWARE\Policies\Microsoft\Windows\System -Force | Out-Null
+            Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\System DefaultAssociationsConfiguration C:\Windows\WhatOS\assoc.xml
+            Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce WhatOSAssoc 'reg delete HKLM\SOFTWARE\Policies\Microsoft\Windows\System /v DefaultAssociationsConfiguration /f'
+            W "default browser $pick"
+        }
+    } catch { W "default browser: $($_.Exception.Message)" }
+    if (Test-Path 'C:\Program Files\Windows Defender\MpCmdRun.exe') {
+        try { Update-MpSignature -EA Stop; W 'defender signatures updated' } catch { W "defender sig: $($_.Exception.Message)" }
+        Register-ScheduledTask -TaskName WhatOSDefenderUpdate -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -Command Update-MpSignature') -Trigger (New-ScheduledTaskTrigger -Daily -At 13:00) -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null
+    }
     Set-Content "$d\apps.done" (Get-Date)
     Unregister-ScheduledTask -TaskName WhatOSApps -Confirm:$false -EA 0
 } else { Set-Content "$d\apps-user.done" (Get-Date) }

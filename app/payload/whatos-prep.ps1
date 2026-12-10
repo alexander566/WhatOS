@@ -130,6 +130,37 @@ public static class Desk { static void L(string m){}
 '@
  "icons " + [Desk]::Set(32) | Add-Content $l
 } catch { "desktop: $($_.Exception.Message)" | Add-Content $l }
+try {
+ $g=Get-Content "$d\region.txt" -EA 0 | select -First 1
+ if($g){ Set-WinHomeLocation -GeoId ([int]$g); "geo $g" | Add-Content $l }
+ Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Hz {
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct DD { public int cb; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Str; public int Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Id; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Key; }
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct DM { [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Dev; public short SpecV, DrvV, Size, DrvX; public int Fields, X, Y, Orient, Fixed; public short Color, Duplex, YRes, TT, Collate; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Form; public short LogPx; public int Bpp, W, H, DFlags, Freq; public int a,b,c,d,e,f,g,h; }
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool EnumDisplayDevices(string d, int i, ref DD dd, int f);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettings(string d, int m, ref DM dm);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string d, ref DM dm, IntPtr h, int f, IntPtr p);
+ public static string Max() {
+  string r = "";
+  for (int i = 0; ; i++) {
+   DD dd = new DD(); dd.cb = Marshal.SizeOf(dd);
+   if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
+   if ((dd.Flags & 1) == 0) continue;
+   DM cur = new DM(); cur.Size = (short)Marshal.SizeOf(cur);
+   if (!EnumDisplaySettings(dd.Name, -1, ref cur)) continue;
+   int best = cur.Freq; DM pick = cur;
+   for (int m = 0; ; m++) { DM x = new DM(); x.Size = (short)Marshal.SizeOf(x); if (!EnumDisplaySettings(dd.Name, m, ref x)) break; if (x.W == cur.W && x.H == cur.H && x.Bpp == cur.Bpp && x.Freq > best) { best = x.Freq; pick = x; } }
+   int rc = 0;
+   if (best > cur.Freq) { pick.Fields = 0x400000; rc = ChangeDisplaySettingsEx(dd.Name, ref pick, IntPtr.Zero, 1, IntPtr.Zero); }
+   r += dd.Name + " " + cur.W + "x" + cur.H + " " + cur.Freq + "->" + best + " rc " + rc + "; ";
+  }
+  return r;
+ }
+}
+'@
+ "refresh " + [Hz]::Max() | Add-Content $l
+} catch { "desktop: $($_.Exception.Message)" | Add-Content $l }
 Set-Content "$st\prep.done" (Get-Date)
 Pump 2000
 shutdown /r /t 3

@@ -317,10 +317,10 @@ if ($whatos) {
     $edge = if (@($picks.apps.browser) -contains 'Edge') { '1' } else { '0' }
     $ids = @{ 'Chrome' = 'https://dl.google.com/chrome/install/latest/chrome_installer.exe|admin|Chrome|/silent /install'; 'Firefox' = 'Mozilla.Firefox|admin'; 'Brave' = 'Brave.Brave|admin'; 'Opera GX' = 'Opera.OperaGX|admin'
         '7-Zip' = '7zip.7zip|admin'; 'WinRAR' = 'RARLab.WinRAR|admin'; 'NanaZip' = 'M2Team.NanaZip|admin'
-        'Steam' = 'Valve.Steam|admin'; 'Epic' = 'EpicGames.EpicGamesLauncher|admin'; 'EA app' = 'ElectronicArts.EADesktop|admin'; 'Ubisoft' = 'Ubisoft.Connect|admin'; 'Battle.net' = 'Blizzard.BattleNet|admin'; 'Xbox' = '9MV0B5HZVK9Z|admin'
+        'Steam' = 'Valve.Steam|admin'; 'Epic' = 'EpicGames.EpicGamesLauncher|admin'; 'EA app' = 'ElectronicArts.EADesktop|admin'; 'Ubisoft' = 'Ubisoft.Connect|admin'; 'Battle.net' = 'Blizzard.BattleNet|admin'; 'Xbox' = '9MV0B5HZVK9Z|admin'; 'Gaming Services' = '9MWPM2CQNLHN|admin'
         'Discord' = 'https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64|user|Discord|-s'; 'Telegram' = 'Telegram.TelegramDesktop|admin'; 'WhatsApp' = '9NKSQGP7F2NH|admin'; 'LINE' = 'https://desktop.line-scdn.net/win/new/LineInst.exe|user|LINE|RUNONCE'
         'VLC' = 'VideoLAN.VLC|admin'; 'Spotify' = 'https://download.scdn.co/SpotifySetup.exe|user|Spotify|/silent'; 'OBS' = 'OBSProject.OBSStudio|admin' }
-    $al = foreach ($k in 'browser', 'zip', 'games', 'chat', 'media') { foreach ($a in @($picks.apps.$k)) { $v = $ids[$a]; if ($v -match '^https?://') { $v } elseif ($v) { "$v|$a" } } }
+    $al = foreach ($k in 'browser', 'zip', 'games', 'chat', 'media') { foreach ($a in @(@($picks.apps.$k) + $(if ($k -eq 'games' -and @($picks.apps.games) -contains 'Xbox') { 'Gaming Services' }))) { $v = $ids[$a]; if ($v -match '^https?://') { $v } elseif ($v) { "$v|$a" } } }
     Set-Content "$H\apps.txt" -Value @($al) -Encoding ascii; Copy-Item "$Payload\apps.ps1" $H; L "apps $($al -join ', ')"
     @("set MITIG=$(& $b $picks.mitig)", "set DEF=$(& $b $picks.def)", "set XBOX=$(& $b $picks.xbox)", "set STORE=$(& $b $picks.store)", "set KEEPAPPS=$($keep -join ' ')", "set EDGE=$edge") | Set-Content "$H\choices.cmd" -Encoding ascii
 }
@@ -330,6 +330,20 @@ if ($picks.test -and $whatos) {
     (New-Object Net.WebClient).DownloadFile('https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip', "$H\ssh\OpenSSH-Win64.zip")
     if ($picks.testkey) { Set-Content "$H\ssh\authorized_keys" $picks.testkey -Encoding ascii }
     L "test mode: auto account test/test, sshd"
+}
+if ($whatos -and (Test-Path "$H\pe.xml")) {
+    try {
+        $inp = (@(Get-WinUserLanguageList | % { $_.InputMethodTips }) | ? { $_ }) -join ';'
+        if (-not $inp) { $inp = 'en-US' }
+        $sys = (Get-WinSystemLocale).Name; $usr = (Get-Culture).Name; $tz = (Get-TimeZone).Id
+        $x = [IO.File]::ReadAllText("$H\pe.xml")
+        $a = $x.IndexOf('<settings pass="oobeSystem">')
+        $o = $x.Substring($a) -replace '<InputLocale>[^<]*</InputLocale>', "<InputLocale>$inp</InputLocale>" -replace '<SystemLocale>[^<]*</SystemLocale>', "<SystemLocale>$sys</SystemLocale>" -replace '<UserLocale>[^<]*</UserLocale>', "<UserLocale>$usr</UserLocale>"
+        if ($o -notmatch '<TimeZone>') { $o = $o -replace '</OOBE>', "</OOBE><TimeZone>$([Security.SecurityElement]::Escape($tz))</TimeZone>" }
+        [IO.File]::WriteAllText("$H\pe.xml", $x.Substring(0, $a) + $o)
+        Set-Content "$H\region.txt" (Get-WinHomeLocation).GeoId -Encoding ascii
+        L "region input $inp sys $sys user $usr tz $tz geo $((Get-WinHomeLocation).GeoId)"
+    } catch { L "region: $($_.Exception.Message)" }
 }
 $applied = if ($whatos) { @($pick.ImageName; $(if ($picks.def -eq 'remove') { 'Defender removed' } else { 'Defender kept' }); 'WhatOS power plan') -join ' · ' } else { "$($pick.ImageName) · as-is" }
 if ($usb) { $ini = @('[whatpe]', "name=$($pick.ImageName)", 'pick=1', 'usb=1', "index=$($pick.ImageIndex)", 'fw=UEFI', "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
