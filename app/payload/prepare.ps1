@@ -111,17 +111,17 @@ if ($whatos -and $picks.keep) {
     Remove-Item $kd -Recurse -Force -EA 0
     New-Item -ItemType Directory $kd -Force | Out-Null
     $kj = [ordered]@{ steam = @(@($K.other) | ? { $_ }); riot = $null }
-    $G = @($K.games | ? { $_ })
-    $inplace = $G.Count -and $K.to -eq 'C' -and -not $usb
+    $KG = @($K.games | ? { $_ })
+    $inplace = $KG.Count -and $K.to -eq 'C' -and -not $usb
     if ($inplace) {
         $rel = New-Object System.Collections.ArrayList
         $kj.steam = @(@($kj.steam) | ? { $_ })
-        foreach ($g in @($G | ? { $_.store -eq 'steam' })) {
+        foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
             $sa = Join-Path $g.lib 'steamapps'
             foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)", "appmanifest_$($g.appid).acf", "workshop\appworkshop_$($g.appid).acf") { if (Test-Path "$sa\$r") { [void]$rel.Add("$sa\$r".Substring(3)) } }
             $kj.steam = @(@($kj.steam) + $g.lib | select -Unique)
         }
-        $rg = @($G | ? { $_.store -eq 'riot' })
+        $rg = @($KG | ? { $_.store -eq 'riot' })
         if ($rg.Count) {
             foreach ($g in $rg) { [void]$rel.Add((Join-Path $g.root $g.dir).Substring(3)) }
             if (Test-Path (Join-Path $rg[0].root 'Riot Client')) { [void]$rel.Add((Join-Path $rg[0].root 'Riot Client').Substring(3)) }
@@ -134,16 +134,16 @@ if ($whatos -and $picks.keep) {
         [IO.File]::WriteAllLines("$kd\inplace.txt", [string[]]@($rel))
         L "keep in place: $($rel -join ' ; ')"
     }
-    elseif ($G.Count) {
+    elseif ($KG.Count) {
         $T = "$($K.to):"
         if (-not (Test-Path "$T\")) { Fail "Drive $T was not found." }
-        $rg = @($G | ? { $_.store -eq 'riot' })
-        $tot = [long]0; foreach ($g in $G) { $tot += [long]$g.size }
+        $rg = @($KG | ? { $_.store -eq 'riot' })
+        $tot = [long]0; foreach ($g in $KG) { $tot += [long]$g.size }
         $rcDir = if ($rg.Count) { Join-Path $rg[0].root 'Riot Client' } else { $null }
         $jobs = New-Object System.Collections.ArrayList
         $tl = @(@($K.other) | ? { $_ -like "$T*" }) | select -First 1
         if (-not $tl) { $tl = "$T\SteamLibrary" }
-        foreach ($g in @($G | ? { $_.store -eq 'steam' })) {
+        foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
             $sa = Join-Path $g.lib 'steamapps'; $da = "$tl\steamapps"
             foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)") { if (Test-Path "$sa\$r") { [void]$jobs.Add(@{ s = "$sa\$r"; d = "$da\$r"; n = $g.name }) } }
         }
@@ -171,12 +171,12 @@ if ($whatos -and $picks.keep) {
             if ($rp.ExitCode -ge 8) { Fail "Could not copy $($j.n) to $T (robocopy $($rp.ExitCode)). Nothing was erased." }
             $done += $ss
         }
-        foreach ($g in @($G | ? { $_.store -eq 'steam' })) {
+        foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
             $sa = Join-Path $g.lib 'steamapps'
             Copy-Item "$sa\appmanifest_$($g.appid).acf" "$tl\steamapps\" -Force
             if (Test-Path "$sa\workshop\appworkshop_$($g.appid).acf") { New-Item -ItemType Directory "$tl\steamapps\workshop" -Force | Out-Null; Copy-Item "$sa\workshop\appworkshop_$($g.appid).acf" "$tl\steamapps\workshop\" -Force }
         }
-        if (@($G | ? { $_.store -eq 'steam' }).Count) { $kj.steam = @(@($kj.steam) + $tl | select -Unique) }
+        if (@($KG | ? { $_.store -eq 'steam' }).Count) { $kj.steam = @(@($kj.steam) + $tl | select -Unique) }
         if ($rg.Count) {
             $pd = Join-Path $env:ProgramData 'Riot Games'
             if (Test-Path $pd) { robocopy.exe "$pd" "$kd\riot" /E /XF *lockfile /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }
