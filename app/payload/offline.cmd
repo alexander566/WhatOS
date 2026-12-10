@@ -152,7 +152,7 @@ echo software hive done
 
 reg load HKLM\DU %T%:\Users\Default\NTUSER.DAT >nul
 set C=HKLM\DU\Software\Microsoft\Windows\CurrentVersion
-for %%V in (ContentDeliveryAllowed FeatureManagementEnabled OemPreInstalledAppsEnabled PreInstalledAppsEnabled PreInstalledAppsEverEnabled SilentInstalledAppsEnabled SoftLandingEnabled SystemPaneSuggestionsEnabled SubscribedContentEnabled SubscribedContent-310093Enabled SubscribedContent-338388Enabled SubscribedContent-338389Enabled SubscribedContent-338393Enabled SubscribedContent-353694Enabled SubscribedContent-353696Enabled) do reg add %C%\ContentDeliveryManager /v %%V /t REG_DWORD /d 0 /f >nul
+for %%V in (ContentDeliveryAllowed FeatureManagementEnabled OemPreInstalledAppsEnabled PreInstalledAppsEnabled PreInstalledAppsEverEnabled SilentInstalledAppsEnabled SoftLandingEnabled SystemPaneSuggestionsEnabled SubscribedContentEnabled SubscribedContent-310093Enabled SubscribedContent-338388Enabled SubscribedContent-338389Enabled SubscribedContent-338393Enabled SubscribedContent-353694Enabled SubscribedContent-353696Enabled RotatingLockScreenEnabled RotatingLockScreenOverlayEnabled) do reg add %C%\ContentDeliveryManager /v %%V /t REG_DWORD /d 0 /f >nul
 reg add %C%\UserProfileEngagement /v ScoobeSystemSettingEnabled /t REG_DWORD /d 0 /f >nul
 reg add %C%\GameDVR /v AppCaptureEnabled /t REG_DWORD /d 0 /f >nul
 reg add %C%\Explorer\Serialize /v StartupDelayInMSec /t REG_DWORD /d 0 /f >nul
@@ -173,6 +173,18 @@ reg add "HKLM\DU\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d 10 /f >nu
 reg add "HKLM\DU\Software\Microsoft\Windows\Shell\Bags\1\Desktop" /v IconSize /t REG_DWORD /d 32 /f >nul
 reg add HKLM\DU\Software\Microsoft\Windows\CurrentVersion\Search /v SearchboxTaskbarMode /t REG_DWORD /d 1 /f >nul
 reg add HKLM\DU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v ShowTaskViewButton /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v TaskbarDa /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v TaskbarMn /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v ShowCopilotButton /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v Start_IrisRecommendations /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v Start_AccountNotifications /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v HideFileExt /t REG_DWORD /d 0 /f >nul
+reg add %C%\Explorer\Advanced /v LaunchTo /t REG_DWORD /d 1 /f >nul
+reg add %C%\AdvertisingInfo /v Enabled /t REG_DWORD /d 0 /f >nul
+reg add %C%\SearchSettings /v IsDynamicSearchBoxEnabled /t REG_DWORD /d 0 /f >nul
+reg add HKLM\DU\Software\Policies\Microsoft\Windows\Explorer /v DisableSearchBoxSuggestions /t REG_DWORD /d 1 /f >nul
+reg add HKLM\DU\Software\Policies\Microsoft\Windows\WindowsCopilot /v TurnOffWindowsCopilot /t REG_DWORD /d 1 /f >nul
+reg add %C%\Notifications\Settings\Windows.SystemToast.Suggested /v Enabled /t REG_DWORD /d 0 /f >nul
 reg unload HKLM\DU >nul
 echo default user hive done
 
