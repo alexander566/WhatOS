@@ -117,8 +117,8 @@ if ($whatos -and $picks.keep) {
         $rel = New-Object System.Collections.ArrayList
         $kj.steam = @(@($kj.steam) | ? { $_ })
         foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
-            $sa = Join-Path $g.lib 'steamapps'
-            foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)", "appmanifest_$($g.appid).acf", "workshop\appworkshop_$($g.appid).acf") { if (Test-Path "$sa\$r") { [void]$rel.Add("$sa\$r".Substring(3)) } }
+            $gsa = Join-Path $g.lib 'steamapps'
+            foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)", "appmanifest_$($g.appid).acf", "workshop\appworkshop_$($g.appid).acf") { if (Test-Path "$gsa\$r") { [void]$rel.Add("$gsa\$r".Substring(3)) } }
             $kj.steam = @(@($kj.steam) + $g.lib | select -Unique)
         }
         $rg = @($KG | ? { $_.store -eq 'riot' })
@@ -144,8 +144,8 @@ if ($whatos -and $picks.keep) {
         $tl = @(@($K.other) | ? { $_ -like "$T*" }) | select -First 1
         if (-not $tl) { $tl = "$T\SteamLibrary" }
         foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
-            $sa = Join-Path $g.lib 'steamapps'; $da = "$tl\steamapps"
-            foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)") { if (Test-Path "$sa\$r") { [void]$jobs.Add(@{ s = "$sa\$r"; d = "$da\$r"; n = $g.name }) } }
+            $gsa = Join-Path $g.lib 'steamapps'; $da = "$tl\steamapps"
+            foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)") { if (Test-Path "$gsa\$r") { [void]$jobs.Add(@{ s = "$gsa\$r"; d = "$da\$r"; n = $g.name }) } }
         }
         $rr = "$T\Riot Games"
         foreach ($g in $rg) { [void]$jobs.Add(@{ s = (Join-Path $g.root $g.dir); d = "$rr\$($g.dir)"; n = $g.name }) }
@@ -154,7 +154,7 @@ if ($whatos -and $picks.keep) {
         if ($free -lt $tot + 1GB) { Fail ("Not enough space on {0} for the games. It needs {1:N1} GB, {2:N1} GB is free." -f $T, (($tot + 1GB) / 1GB), ($free / 1GB)) }
         P 0 62 'Closing Steam and Riot'
         $sx = Get-Process steam -EA 0 | select -First 1 -ExpandProperty Path
-        if ($sx) { Start-Process $sx '-shutdown' -EA 0; for ($w = 0; $w -lt 20 -and (Get-Process steam -EA 0); $w++) { Start-Sleep 1 } }
+        if ($sx) { Start-Process $sx '-shutdown' -EA 0; for ($wt = 0; $wt -lt 20 -and (Get-Process steam -EA 0); $wt++) { Start-Sleep 1 } }
         Get-Process steam, steamwebhelper, RiotClientServices, RiotClientUx, RiotClientUxRender, 'Riot Client', VALORANT, 'VALORANT-Win64-Shipping', LeagueClient, 'League of Legends' -EA 0 | Stop-Process -Force -EA 0
         Start-Sleep 2
         $done = [long]0
@@ -172,9 +172,9 @@ if ($whatos -and $picks.keep) {
             $done += $ss
         }
         foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
-            $sa = Join-Path $g.lib 'steamapps'
-            Copy-Item "$sa\appmanifest_$($g.appid).acf" "$tl\steamapps\" -Force
-            if (Test-Path "$sa\workshop\appworkshop_$($g.appid).acf") { New-Item -ItemType Directory "$tl\steamapps\workshop" -Force | Out-Null; Copy-Item "$sa\workshop\appworkshop_$($g.appid).acf" "$tl\steamapps\workshop\" -Force }
+            $gsa = Join-Path $g.lib 'steamapps'
+            Copy-Item "$gsa\appmanifest_$($g.appid).acf" "$tl\steamapps\" -Force
+            if (Test-Path "$gsa\workshop\appworkshop_$($g.appid).acf") { New-Item -ItemType Directory "$tl\steamapps\workshop" -Force | Out-Null; Copy-Item "$gsa\workshop\appworkshop_$($g.appid).acf" "$tl\steamapps\workshop\" -Force }
         }
         if (@($KG | ? { $_.store -eq 'steam' }).Count) { $kj.steam = @(@($kj.steam) + $tl | select -Unique) }
         if ($rg.Count) {
@@ -307,7 +307,7 @@ Copy-Item $drv "$H\drivers" -Recurse -Force
 Remove-Item $drv -Recurse -Force -EA 0
 if ($picks.report) { Set-Content "$H\report.url" $picks.report -Encoding ascii }
 if ($whatos) {
-    Copy-Item "$Payload\pe.xml", "$Payload\offline.cmd", "$Payload\whatos-prep.ps1", "$Payload\edge.ps1", "$Payload\updates.ps1", "$Payload\update-check.ps1", "$Payload\tweaks.json", "$Payload\logo.png", "$Payload\whatos-wallpaper.jpg", "$Payload\whatos.theme" $H
+    Copy-Item "$Payload\pe.xml", "$Payload\offline.cmd", "$Payload\whatos-prep.ps1", "$Payload\desk.ps1", "$Payload\edge.ps1", "$Payload\updates.ps1", "$Payload\update-check.ps1", "$Payload\tweaks.json", "$Payload\logo.png", "$Payload\whatos-wallpaper.jpg", "$Payload\whatos.theme" $H
     if (Test-Path "$Payload\keep\keep.json") { Copy-Item "$Payload\keep" "$H\keep" -Recurse -Force; Copy-Item "$Payload\keep.ps1" $H }
     if (Test-Path "$Payload\WhatOS.exe") { Copy-Item "$Payload\WhatOS.exe", "$Payload\WhatOSLink.exe", "$Payload\WhatOSRam.exe", "$Payload\WhatOSGame.exe" $H }
     $b = { param($v) if ($v -eq 'remove') { '0' } else { '1' } }

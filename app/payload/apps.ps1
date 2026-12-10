@@ -107,7 +107,7 @@ if ($wg -and $list.Count) {
             $run = @($run | ? { $_ -ne $j })
             $ec = $j.p.ExitCode
             W "$($j.name) ($($j.id)) exit $ec after $([int]((Get-Date) - $j.s).TotalSeconds) s"
-            if (-not $ec) { $ok++; continue }
+            if (-not $ec -or $ec -eq -1978335189 -or $ec -eq -1978335135) { $ok++; continue }
             $busy = $ec -eq -1978335216 -or $ec -eq -2147023278 -or $ec -eq 1618 -or (Select-String -Path $j.o -Pattern 'another install|1618|in progress' -Quiet -EA 0)
             if ($busy -and $j.t -lt 6) { W "$($j.name) busy, queued again"; $q.Enqueue($j); continue }
             W ((Get-Content $j.o -EA 0 | ? { $_.Trim() } | select -Last 3) -join ' | ')
@@ -135,6 +135,7 @@ foreach ($l in @(Get-Content C:\Windows\WhatOS\apps.txt -EA 0 | ? { $_ -match "\
     $have = $false
     if ($id -and $wg) { & $wg list --id $id -e --accept-source-agreements 2>&1 | Out-Null; $have = -not $LASTEXITCODE }
     if (-not $have) { $have = [bool]($arp -match ('\b' + [regex]::Escape($name) + '\b')) }
+    if (-not $have) { $have = [bool](Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "*$name*.lnk" -EA 0 | select -First 1) }
     if (-not $have -and $name -eq 'Xbox') { $have = [bool](Get-AppxPackage Microsoft.GamingApp -EA 0) }
     if (-not $have) { $miss += $name }
 }
@@ -168,21 +169,6 @@ if ($Mode -eq 'admin') {
         }
     } catch { W "nvidia driver: $($_.Exception.Message)" }
     if (Test-Path C:\Windows\WhatOS\keep.ps1) { St 'Adding your kept games'; try { & C:\Windows\WhatOS\keep.ps1 } catch { W "keep: $($_.Exception.Message)" } }
-    try {
-        $br = @{ 'Chrome' = 'ChromeHTML'; 'Firefox' = 'FirefoxURL-308046B0AF4A39CB'; 'Brave' = 'BraveHTML' }
-        $pick = @(Get-Content C:\Windows\WhatOS\apps.txt -EA 0 | % { ($_ -split '\|')[2] } | ? { $br[$_] }) | select -First 1
-        $pid2 = if ($pick) { $br[$pick] }
-        if ($pid2 -and (Test-Path "Registry::HKEY_CLASSES_ROOT\$pid2")) {
-            $hp = if ($pick -eq 'Firefox') { 'FirefoxHTML-308046B0AF4A39CB' } else { $pid2 }
-            $rows = foreach ($r in @(@('.htm', $hp), @('.html', $hp), @('http', $pid2), @('https', $pid2))) { '  <Association Identifier="' + $r[0] + '" ProgId="' + $r[1] + '" ApplicationName="' + $pick + '" />' }
-            $x = @('<?xml version="1.0" encoding="UTF-8"?>', '<DefaultAssociations>') + $rows + @('</DefaultAssociations>')
-            Set-Content C:\Windows\WhatOS\assoc.xml $x -Encoding UTF8
-            New-Item HKLM:\SOFTWARE\Policies\Microsoft\Windows\System -Force | Out-Null
-            Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\System DefaultAssociationsConfiguration C:\Windows\WhatOS\assoc.xml
-            Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce WhatOSAssoc 'reg delete HKLM\SOFTWARE\Policies\Microsoft\Windows\System /v DefaultAssociationsConfiguration /f'
-            W "default browser $pick"
-        }
-    } catch { W "default browser: $($_.Exception.Message)" }
     if (Test-Path 'C:\Program Files\Windows Defender\MpCmdRun.exe') {
         try { Update-MpSignature -EA Stop; W 'defender signatures updated' } catch { W "defender sig: $($_.Exception.Message)" }
         Register-ScheduledTask -TaskName WhatOSDefenderUpdate -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -Command Update-MpSignature') -Trigger (New-ScheduledTaskTrigger -Daily -At 13:00) -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null

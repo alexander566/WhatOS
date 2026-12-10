@@ -57,6 +57,7 @@ echo system hive done
 
 mkdir %T%:\Windows\WhatOS 2>nul
 copy /y %H%:\whatos\whatos-prep.ps1 %T%:\Windows\WhatOS\ >nul
+if exist %H%:\whatos\desk.ps1 copy /y %H%:\whatos\desk.ps1 %T%:\Windows\WhatOS\ >nul
 if exist %H%:\whatos\region.txt copy /y %H%:\whatos\region.txt %T%:\Windows\WhatOS\ >nul
 copy /y %H%:\whatos\edge.ps1 %T%:\Windows\WhatOS\ >nul
 copy /y %H%:\whatos\updates.ps1 %T%:\Windows\WhatOS\ >nul
