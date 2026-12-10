@@ -11,7 +11,7 @@ for ($n = 0; $n -lt 43200; $n++) { try { $tc = New-Object Net.Sockets.TcpClient;
 W 'online'
 $list = @(Get-Content C:\Windows\WhatOS\apps.txt -EA 0 | ? { $_ -match "\|$Mode\|" })
 if ($Mode -eq 'admin') {
-    $list += 'Microsoft.VCRedist.2015+.x64|admin|Visual C++ x64', 'Microsoft.VCRedist.2015+.x86|admin|Visual C++ x86', 'Microsoft.DirectX|admin|DirectX'
+    $list += 'Microsoft.VCRedist.2015+.x64|admin|Visual C++ x64', 'Microsoft.VCRedist.2015+.x86|admin|Visual C++ x86'
 }
 $wg = $null
 $direct = @($list | ? { $_ -match '^https?://' })
@@ -64,21 +64,45 @@ for ($k = 0; $k -lt 120 -and -not $wg -and $list.Count; $k++) {
 W "winget $wg"
 if ($wg -and $list.Count) {
     & $wg source update 2>&1 | Out-Null
-    $i = 0
-    foreach ($l in $list) {
-        $i++
-        $id, $m, $name = $l -split '\|'
-        St "Installing $name ($i of $($list.Count))"
-        $src = if ($id -match '^[0-9A-Z]{12}$') { 'msstore' } else { 'winget' }
-        $o = "$d\wg-$i.txt"
-        for ($try = 1; $try -le 2; $try++) {
-            $p = Start-Process $wg -ArgumentList "install --id $id -e --source $src $(if ($id -eq 'Microsoft.DirectX') { '--installer-type exe --force' }) --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" -PassThru -WindowStyle Hidden -RedirectStandardOutput $o
+    $q = New-Object System.Collections.Queue
+    for ($i = 0; $i -lt $list.Count; $i++) { $q.Enqueue(@{ l = $list[$i]; n = $i + 1; t = 0 }) }
+    $run = @(); $fail = @(); $ok = 0
+    while ($q.Count -or $run.Count) {
+        while ($q.Count -and $run.Count -lt 3) {
+            $j = $q.Dequeue(); $j.t++
+            $id, $m, $name = $j.l -split '\|'
+            $src = if ($id -match '^[0-9A-Z]{12}$') { 'msstore' } else { 'winget' }
+            $j.o = "$d\wg-$($j.n).txt"; $j.name = $name; $j.id = $id; $j.s = Get-Date
+            $j.p = Start-Process $wg -ArgumentList "install --id $id -e --source $src --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" -PassThru -WindowStyle Hidden -RedirectStandardOutput $j.o
+            $null = $j.p.Handle
+            $run += $j
+        }
+        St ("Installing " + (($run | % { $_.name }) -join ', ') + " ($ok of $($list.Count) done)")
+        Start-Sleep 2
+        foreach ($j in @($run)) {
+            if (-not $j.p.HasExited) {
+                if (((Get-Date) - $j.s).TotalMinutes -gt 15) { $j.p | Stop-Process -Force -EA 0; W "$($j.name) ($($j.id)) timed out after 15 min"; $run = @($run | ? { $_ -ne $j }); $fail += $j }
+                continue
+            }
+            $run = @($run | ? { $_ -ne $j })
+            $ec = $j.p.ExitCode
+            W "$($j.name) ($($j.id)) exit $ec after $([int]((Get-Date) - $j.s).TotalSeconds) s"
+            if (-not $ec) { $ok++; continue }
+            $busy = $ec -eq -1978335216 -or $ec -eq -2147023278 -or $ec -eq 1618 -or (Select-String -Path $j.o -Pattern 'another install|1618|in progress' -Quiet -EA 0)
+            if ($busy -and $j.t -lt 6) { W "$($j.name) busy, queued again"; $q.Enqueue($j); continue }
+            W ((Get-Content $j.o -EA 0 | ? { $_.Trim() } | select -Last 3) -join ' | ')
+            $fail += $j
+        }
+    }
+    if ($fail.Count) {
+        & $wg source reset --force 2>&1 | Out-Null; & $wg source update 2>&1 | Out-Null; W 'source reset, retry failed one by one'
+        foreach ($j in $fail) {
+            St "Installing $($j.name) again"
+            $src = if ($j.id -match '^[0-9A-Z]{12}$') { 'msstore' } else { 'winget' }
+            $p = Start-Process $wg -ArgumentList "install --id $($j.id) -e --source $src --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" -PassThru -WindowStyle Hidden -RedirectStandardOutput $j.o
             $null = $p.Handle
-            if (-not $p.WaitForExit(900000)) { $p | Stop-Process -Force -EA 0; W "$name ($id) timed out after 15 min"; break }
-            W "$name ($id) exit $($p.ExitCode)"
-            if (-not $p.ExitCode) { break }
-            W ((Get-Content $o -EA 0 | ? { $_.Trim() } | select -Last 3) -join ' | ')
-            if ($try -eq 1) { & $wg source reset --force 2>&1 | Out-Null; & $wg source update 2>&1 | Out-Null; W 'source reset, retry' }
+            if (-not $p.WaitForExit(900000)) { $p | Stop-Process -Force -EA 0; W "$($j.name) retry timed out"; continue }
+            W "$($j.name) ($($j.id)) retry exit $($p.ExitCode)"
         }
     }
 } elseif ($list.Count) { W 'winget not available, apps skipped' }
