@@ -112,7 +112,29 @@ if ($whatos -and $picks.keep) {
     New-Item -ItemType Directory $kd -Force | Out-Null
     $kj = [ordered]@{ steam = @(@($K.other) | ? { $_ }); riot = $null }
     $G = @($K.games | ? { $_ })
-    if ($G.Count) {
+    $inplace = $G.Count -and $K.to -eq 'C' -and -not $usb
+    if ($inplace) {
+        $rel = New-Object System.Collections.ArrayList
+        $kj.steam = @(@($kj.steam) | ? { $_ })
+        foreach ($g in @($G | ? { $_.store -eq 'steam' })) {
+            $sa = Join-Path $g.lib 'steamapps'
+            foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)", "appmanifest_$($g.appid).acf", "workshop\appworkshop_$($g.appid).acf") { if (Test-Path "$sa\$r") { [void]$rel.Add("$sa\$r".Substring(3)) } }
+            $kj.steam = @(@($kj.steam) + $g.lib | select -Unique)
+        }
+        $rg = @($G | ? { $_.store -eq 'riot' })
+        if ($rg.Count) {
+            foreach ($g in $rg) { [void]$rel.Add((Join-Path $g.root $g.dir).Substring(3)) }
+            if (Test-Path (Join-Path $rg[0].root 'Riot Client')) { [void]$rel.Add((Join-Path $rg[0].root 'Riot Client').Substring(3)) }
+            $pd = Join-Path $env:ProgramData 'Riot Games'
+            if (Test-Path $pd) { [void]$rel.Add($pd.Substring(3)) }
+            $r0 = ($rg[0].root -replace '\\', '/').TrimEnd('/')
+            $kj.riot = [ordered]@{ from = $r0; to = $r0; games = @($rg | % { $_.id -replace '^riot:', '' }) }
+        }
+        $kj.inplace = @($rel)
+        [IO.File]::WriteAllLines("$kd\inplace.txt", [string[]]@($rel))
+        L "keep in place: $($rel -join ' ; ')"
+    }
+    elseif ($G.Count) {
         $T = "$($K.to):"
         if (-not (Test-Path "$T\")) { Fail "Drive $T was not found." }
         $rg = @($G | ? { $_.store -eq 'riot' })
@@ -311,7 +333,7 @@ if ($picks.test -and $whatos) {
 }
 $applied = if ($whatos) { @($pick.ImageName; $(if ($picks.def -eq 'remove') { 'Defender removed' } else { 'Defender kept' }); 'WhatOS power plan') -join ' · ' } else { "$($pick.ImageName) · as-is" }
 if ($usb) { $ini = @('[whatpe]', "name=$($pick.ImageName)", 'pick=1', 'usb=1', "index=$($pick.ImageIndex)", 'fw=UEFI', "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
-else { $ini = @('[whatpe]', "name=$($pick.ImageName)", "serial=$serial", "part=$($c.PartitionNumber)", "efi=$($efi.PartitionNumber)", "index=$($pick.ImageIndex)", "fw=$(if ($bios) { 'BIOS' } else { 'UEFI' })", "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
+else { $ini = @('[whatpe]', "inplace=$(if ($inplace) { 1 } else { 0 })", "name=$($pick.ImageName)", "serial=$serial", "part=$($c.PartitionNumber)", "efi=$($efi.PartitionNumber)", "index=$($pick.ImageIndex)", "fw=$(if ($bios) { 'BIOS' } else { 'UEFI' })", "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
 $ini | Set-Content "$H\whatpe.ini" -Encoding UTF8
 P $SA 20 'Adding WhatOS'
 $script:m = $m = Join-Path $env:TEMP 'WhatOS\mnt'

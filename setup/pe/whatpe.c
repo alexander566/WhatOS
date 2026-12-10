@@ -40,7 +40,7 @@ static wchar_t g_H = 0, g_ini[MAX_PATH], g_name[128] = L"Windows 11", g_diskinfo
 static int g_tailn;
 static int g_bios;
 static wchar_t g_sl = L'S';
-static int g_pick, g_usb, g_planned, g_whatos = 1, g_disk = 0, g_part = 3, g_efi = 1, g_index = 1;
+static int g_inplace, g_pick, g_usb, g_planned, g_whatos = 1, g_disk = 0, g_part = 3, g_efi = 1, g_index = 1;
 static wchar_t g_fw[16] = L"UEFI", g_serial[64] = L"";
 static GpFontFamily *g_fam[3];
 static GpFont *g_font[F_N];
@@ -267,6 +267,7 @@ static void load_ini(void)
     g_whatos = GetPrivateProfileIntW(L"whatpe", L"whatos", 1, g_ini);
     g_pick = GetPrivateProfileIntW(L"whatpe", L"pick", 0, g_ini);
     g_usb = GetPrivateProfileIntW(L"whatpe", L"usb", 0, g_ini);
+    g_inplace = GetPrivateProfileIntW(L"whatpe", L"inplace", 0, g_ini);
 }
 
 static int smbios_uuid(wchar_t *o)
@@ -319,6 +320,37 @@ static void flush_vol(wchar_t L)
     BOOL ok = FlushFileBuffers(h);
     plog(L"flush %lc: %d\r\n", L, ok);
     CloseHandle(h);
+}
+
+static void keep_inplace(void)
+{
+    wchar_t c[1024], ln[700], src[800], dst[64];
+    FILE *f;
+    int i = 0;
+    CreateDirectoryW(L"T:\\WhatOS-Keep", NULL);
+    swprintf(c, 1024, L"%lc:\\whatos\\keep\\inplace.txt", g_H);
+    if ((f = _wfopen(c, L"r, ccs=UTF-8"))) {
+        while (fgetws(ln, 700, f)) {
+            size_t n = wcslen(ln);
+            while (n && (ln[n - 1] == L'\n' || ln[n - 1] == L'\r' || ln[n - 1] == L' ')) ln[--n] = 0;
+            if (!n) continue;
+            swprintf(src, 800, L"T:\\%ls", ln);
+            swprintf(dst, 64, L"T:\\WhatOS-Keep\\%d", i);
+            if (GetFileAttributesW(src) != INVALID_FILE_ATTRIBUTES) {
+                if (MoveFileExW(src, dst, 0)) plog(L"keep %d %ls\r\n", i, src);
+                else plog(L"keep move failed %lu %ls\r\n", GetLastError(), src);
+            } else plog(L"keep missing %ls\r\n", src);
+            i++;
+        }
+        fclose(f);
+    }
+    set_progress(0, 0.6);
+    CreateDirectoryW(L"X:\\whatos-empty", NULL);
+    run(L"robocopy X:\\whatos-empty T:\\ /MIR /B /R:0 /W:0 /XD T:\\WhatOS-Keep \"T:\\System Volume Information\" /NFL /NDL /NJH /NP", 0);
+    if (GetFileAttributesW(L"T:\\Windows") != INVALID_FILE_ATTRIBUTES) run(L"cmd /c rd /s /q T:\\Windows", 0);
+    if (GetFileAttributesW(L"T:\\Windows") != INVALID_FILE_ATTRIBUTES) plog(L"old Windows folder still there\r\n");
+    run(L"cmd /c label T: Windows", 0);
+    set_progress(0, 0.9);
 }
 
 static int fail(int step)
@@ -415,10 +447,11 @@ static DWORD WINAPI worker(LPVOID a)
         plog(L"installer %lc: disk %d part %d efi %d index %d fw %ls\r\n", g_H, g_disk, g_part, g_efi, g_index, g_fw);
         FILE *f = _wfopen(L"X:\\f.txt", L"w");
         if (!f) return fail(0);
+        const char *fmt = g_inplace ? "" : "format quick fs=ntfs label=Windows\n";
         if (g_bios && g_efi == g_part) {
-            fprintf(f, "select disk %d\nselect partition %d\nformat quick fs=ntfs label=Windows\nactive\nassign letter=T noerr\n", g_disk, g_part);
+            fprintf(f, "select disk %d\nselect partition %d\n%sactive\nassign letter=T noerr\n", g_disk, g_part, fmt);
             g_sl = L'T';
-        } else fprintf(f, "select disk %d\nselect partition %d\nformat quick fs=ntfs label=Windows\nassign letter=T noerr\nselect partition %d\nassign letter=S noerr\n", g_disk, g_part, g_efi);
+        } else fprintf(f, "select disk %d\nselect partition %d\n%sassign letter=T noerr\nselect partition %d\nassign letter=S noerr\n", g_disk, g_part, fmt, g_efi);
         fclose(f);
     }
     {
@@ -442,6 +475,7 @@ static DWORD WINAPI worker(LPVOID a)
     set_progress(0, 0.3);
     if (run(L"diskpart /s X:\\f.txt", 0)) return fail(0);
     if (GetFileAttributesW(L"T:\\") == INVALID_FILE_ATTRIBUTES || !(GetLogicalDrives() & (1u << (g_sl - L'A')))) { tail_add("T: or S: missing after diskpart", 31); return fail(0); }
+    if (g_inplace && !g_planned) keep_inplace();
     set_progress(1, 0);
     wchar_t img[64];
     swprintf(img, 64, L"%lc:\\sources\\install.wim", g_H);

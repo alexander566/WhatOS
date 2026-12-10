@@ -5,6 +5,16 @@ function W($m) { "$(Get-Date -f HH:mm:ss) $m" | Add-Content $log }
 $src = 'C:\Windows\WhatOS\keep'
 $k = Get-Content "$src\keep.json" -Raw | ConvertFrom-Json
 W "keep $($k | ConvertTo-Json -Compress -Depth 5)"
+$rels = @($k.inplace | ? { $_ })
+for ($i = 0; $i -lt $rels.Count; $i++) {
+    $from = "C:\WhatOS-Keep\$i"; $to = "C:\$($rels[$i])"
+    if (-not (Test-Path $from)) { W "in place missing $from ($to)"; continue }
+    New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null
+    if (-not (Test-Path $to)) { Move-Item $from $to -Force; W "back $to" }
+    elseif ((Get-Item $from).PSIsContainer) { robocopy.exe $from $to /E /MOVE /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null; W "merged $to" }
+    else { Move-Item $from $to -Force; W "replaced $to" }
+}
+if ($rels.Count -and -not (Get-ChildItem C:\WhatOS-Keep -Force -EA 0)) { Remove-Item C:\WhatOS-Keep -Force -EA 0 }
 $libs = @(@($k.steam) | ? { $_ -and (Test-Path "$_\steamapps") })
 if ($libs.Count) {
     $sp = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' -EA 0).InstallPath
@@ -34,12 +44,12 @@ if ($libs.Count) {
         W "steam libraries: $($paths -join ', ')"
     } else { W "steam not installed at $sp, libraries not added: $($libs -join ', ')" }
 }
-if ($k.riot -and (Test-Path "$src\riot")) {
+if ($k.riot) {
     $to = $k.riot.to; $from = $k.riot.from; $toW = $to -replace '/', '\'
     $rc = "$toW\Riot Client\RiotClientServices.exe"
     if (Test-Path $rc) {
         $pd = "$env:ProgramData\Riot Games"
-        robocopy.exe "$src\riot" "$pd" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        if (Test-Path "$src\riot") { robocopy.exe "$src\riot" "$pd" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }
         Get-ChildItem $pd -Recurse -File -Include *.yaml, *.json -EA 0 | % {
             $t = [IO.File]::ReadAllText($_.FullName)
             $n = [regex]::Replace($t, [regex]::Escape($from), $to.Replace('$', '$$'), 'IgnoreCase')
