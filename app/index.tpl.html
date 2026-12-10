@@ -80,7 +80,7 @@ const svgIso='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke
 const steps=()=>{const u=S.method==="usb",m=u?"Make USB stick":"Make installer space";return S.win==="whatos"?["Check",m,"Download Windows","Build installer","Add WhatOS"]:["Check",m,"Copy Windows","Add WhatOS"]};
 const usbOf=n=>S.info&&S.info.usbs?S.info.usbs.find(u=>u.n===n):null;
 const keepGames=()=>S.kg?S.kg.games.filter(g=>S.keep.has(g.id)):[];
-const keepDrives=()=>S.kg?(S.method==="disk"?[{l:"C",inplace:1}]:[]).concat(S.kg.drives):[];
+const keepDrives=()=>S.kg?(S.method==="disk"?[{l:"C",inplace:1}]:S.kg.drives):[];
 const keepDrive=()=>keepDrives().find(d=>d.l===S.keepTo);
 const keepNeed=()=>{const g=keepGames();return g.reduce((a,x)=>a+x.size,0)+(g.some(x=>x.store==="riot")?S.kg.riotClient:0)};
 const need=()=>S.win==="whatos"?6.3e9:S.iso?S.iso.size+1073741824:9e9;
@@ -330,9 +330,9 @@ function render(){
       if(!G.length)P.innerHTML=`<h1>Keep your games?</h1><p class="sub">No Steam or Riot games found on C:.</p>${oth}`;
       else if(!D.length)P.innerHTML=`<h1>Keep your games?</h1><p class="sub">Games on C: are erased. With a USB stick you need a second drive to keep them, or pick No USB to keep them on C:.</p><div class="krs">${G.map(g=>`<div class="kr"><span class="kt">${esc(g.name)}<small>${st[g.store]} · ${GBf(g.size)}</small></span></div>`).join("")}</div>`;
       else{const d=keepDrive(),n=keepNeed(),over=d&&!d.inplace&&S.keep.size&&n>=d.free-1073741824;
-        P.innerHTML=`<h1>Keep your games?</h1><p class="sub">Ticked games show up in Steam or Riot after install. No new download.</p>
+        P.innerHTML=`<h1>Keep your games?</h1><p class="sub">${S.method==="disk"?"Ticked games stay on C: and show up in Steam or Riot after install. No copy, no new download.":"Ticked games are copied to another drive now and show up in Steam or Riot after install."}</p>
         <div class="krs">${G.map(g=>`<label class="kr arow"><input type="checkbox" class="ack" data-g="${esc(g.id)}" ${S.keep.has(g.id)?"checked":""}><span class="kt">${esc(g.name)}<small>${st[g.store]} · ${GBf(g.size)}${g.partial?" · download not finished, it goes on":""}</small></span></label>`).join("")}</div>
-        <div class="kr"><span class="kt">Keep on<small>${!S.keep.size?"Pick games first":d&&d.inplace?"Stays where it is · nothing to copy":"Copied now · "+GBf(n)+" needed"+(keepGames().some(x=>x.store==="riot")?" · includes Riot Client":"")}</small></span><span class="seg" style="margin-left:auto;flex:none">${D.map(x=>`<button class="${x.l===S.keepTo?"on":""}" data-d="${x.l}">${x.inplace?"C: · no copy":x.l+": · "+GBf(x.free)+" free"}</button>`).join("")}</span></div>
+        ${d&&d.inplace?"":`<div class="kr"><span class="kt">Copy to<small>${!S.keep.size?"Pick games first":GBf(n)+" needed"+(keepGames().some(x=>x.store==="riot")?" · includes Riot Client":"")}</small></span><span class="seg" style="margin-left:auto;flex:none">${D.map(x=>`<button class="${x.l===S.keepTo?"on":""}" data-d="${x.l}">${x.l}: · ${GBf(x.free)} free</button>`).join("")}</span></div>`}
         ${over?`<div class="warnbox">Not enough space on ${S.keepTo}:. Untick a game or pick another drive.</div>`:""}${oth}`;
         P.querySelectorAll("[data-g]").forEach(c=>c.onchange=()=>{if(c.checked)S.keep.add(c.dataset.g);else S.keep.delete(c.dataset.g);render()});
         P.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{S.keepTo=b.dataset.d;render()});}}}
