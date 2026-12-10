@@ -75,6 +75,8 @@ if exist %H%:\whatos\ssh xcopy /e /i /y %H%:\whatos\ssh %T%:\Windows\WhatOS\ssh 
 if exist %H%:\whatos\apps.txt copy /y %H%:\whatos\apps.ps1 %T%:\Windows\WhatOS\ >nul
 if exist %H%:\whatos\apps.txt copy /y %H%:\whatos\apps.txt %T%:\Windows\WhatOS\ >nul
 if exist %H%:\whatos\apps.txt echo apps queued
+if exist %H%:\whatos\keep\keep.json xcopy /e /i /y /q %H%:\whatos\keep %T%:\Windows\WhatOS\keep >nul
+if exist %H%:\whatos\keep.ps1 copy /y %H%:\whatos\keep.ps1 %T%:\Windows\WhatOS\ >nul
 if "%EDGE%"=="0" (
  echo want> %T%:\Windows\WhatOS\edge.want
  mkdir %T%:\Windows\Setup\Scripts 2>nul

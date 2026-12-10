@@ -109,6 +109,7 @@ if ($Mode -eq 'admin') {
             }
         }
     } catch { W "nvidia driver: $($_.Exception.Message)" }
+    if (Test-Path C:\Windows\WhatOS\keep.ps1) { St 'Adding your kept games'; try { & C:\Windows\WhatOS\keep.ps1 } catch { W "keep: $($_.Exception.Message)" } }
     Set-Content "$d\apps.done" (Get-Date)
     Unregister-ScheduledTask -TaskName WhatOSApps -Confirm:$false -EA 0
 } else { Set-Content "$d\apps-user.done" (Get-Date) }

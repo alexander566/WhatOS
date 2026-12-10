@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -379,6 +379,7 @@ namespace WhatOS
                             catch { }
                             break;
                         }
+                    case "keepscan": Task.Run(() => { try { Send(new { type = "keep", data = KeepScan() }); } catch (Exception ex) { Send(new { type = "keep", err = ex.Message }); } }); break;
                     case "apps": { var act = m["act"] as string; Task.Run(() => { try { Apps(act, m); } catch (Exception ex) { Send(new { type = "apps", act, err = ex.Message }); } }); break; }
                     case "clean":
                         {
@@ -623,6 +624,70 @@ Remove-Item 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSGameMode' -Rec
             }
         }
 
+        static long DirSize(string d)
+        {
+            long n = 0;
+            try { foreach (var f in Directory.EnumerateFiles(d)) try { n += new FileInfo(f).Length; } catch { } } catch { }
+            try { foreach (var s in Directory.EnumerateDirectories(d)) try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) == 0) n += DirSize(s); } catch { } } catch { }
+            return n;
+        }
+        static object KeepScan()
+        {
+            var sys = Path.GetPathRoot(Environment.SystemDirectory).Substring(0, 1).ToUpperInvariant();
+            Func<string, bool> onSys = x => !string.IsNullOrEmpty(x) && x.Length > 1 && char.ToUpperInvariant(x[0]).ToString() == sys && x[1] == ':';
+            var games = new List<Dictionary<string, object>>();
+            var other = new List<string>();
+            var steam = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string ?? Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string;
+            if (steam != null)
+            {
+                steam = Path.GetFullPath(steam.Replace('/', '\\'));
+                var libs = new List<string> { steam };
+                var vdf = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
+                if (File.Exists(vdf)) foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"(.+?)\"")) libs.Add(Path.GetFullPath(m.Groups[1].Value.Replace(@"\\", @"\")));
+                foreach (var lib in libs.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var sa = Path.Combine(lib, "steamapps");
+                    if (!Directory.Exists(sa)) continue;
+                    if (!onSys(lib)) { other.Add(lib); continue; }
+                    foreach (var acf in Directory.GetFiles(sa, "appmanifest_*.acf"))
+                    {
+                        var t = File.ReadAllText(acf);
+                        Func<string, string> g = k => System.Text.RegularExpressions.Regex.Match(t, "\"" + k + "\"\\s+\"(.*?)\"").Groups[1].Value;
+                        var name = g("name"); var idir = g("installdir"); var appid = g("appid");
+                        if (idir.Length == 0 || appid.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(name, "Redistributable|Proton|Steam Linux Runtime|Steamworks", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) continue;
+                        var parts = new[] { Path.Combine(sa, "common", idir), Path.Combine(sa, "downloading", appid), Path.Combine(sa, @"workshop\content", appid) };
+                        var size = parts.Where(Directory.Exists).Sum(x => DirSize(x));
+                        if (size < 1) continue;
+                        var full = (g("StateFlags") == "4");
+                        games.Add(new Dictionary<string, object> { ["id"] = "steam:" + appid, ["store"] = "steam", ["name"] = string.IsNullOrWhiteSpace(name) ? idir : name, ["size"] = size, ["lib"] = lib, ["appid"] = appid, ["dir"] = idir, ["partial"] = !full });
+                    }
+                }
+            }
+            var meta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Riot Games\Metadata");
+            if (Directory.Exists(meta))
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var y in Directory.GetFiles(meta, "*.product_settings.yaml", SearchOption.AllDirectories))
+                {
+                    var t = File.ReadAllText(y);
+                    var full = System.Text.RegularExpressions.Regex.Match(t, "product_install_full_path:\\s*\"(.+?)\"").Groups[1].Value.Replace('/', '\\');
+                    var root = System.Text.RegularExpressions.Regex.Match(t, "product_install_root:\\s*\"(.+?)\"").Groups[1].Value.Replace('/', '\\').TrimEnd('\\');
+                    if (full.Length == 0 || root.Length == 0 || !Directory.Exists(full) || !onSys(full)) continue;
+                    var rel = full.Substring(root.Length).TrimStart('\\');
+                    var top = rel.Split('\\')[0];
+                    var dir = Path.Combine(root, top);
+                    if (top.Length == 0 || !seen.Add(dir)) continue;
+                    var prod = Path.GetFileName(y).Split('.')[0];
+                    var nm = prod == "valorant" ? "VALORANT" : prod == "league_of_legends" ? "League of Legends" : prod == "teamfighttactics" ? "Teamfight Tactics" : top;
+                    games.Add(new Dictionary<string, object> { ["id"] = "riot:" + prod, ["store"] = "riot", ["name"] = nm, ["size"] = DirSize(dir), ["root"] = root, ["dir"] = top });
+                }
+            }
+            var drives = DriveInfo.GetDrives().Where(d => { try { return d.DriveType == DriveType.Fixed && d.IsReady && d.DriveFormat == "NTFS" && d.Name.Substring(0, 1).ToUpperInvariant() != sys; } catch { return false; } })
+                .Select(d => new Dictionary<string, object> { ["l"] = d.Name.Substring(0, 1).ToUpperInvariant(), ["free"] = d.AvailableFreeSpace, ["size"] = d.TotalSize, ["label"] = d.VolumeLabel }).ToList();
+            var rg = games.FirstOrDefault(x => (string)x["store"] == "riot");
+            long rc = 0; if (rg != null) { var rcd = Path.Combine((string)rg["root"], "Riot Client"); if (Directory.Exists(rcd)) rc = DirSize(rcd); }
+            return new { games = games.OrderByDescending(x => (long)x["size"]).ToList(), drives, other, riotClient = rc };
+        }
         static List<Dictionary<string, object>> InstalledApps()
         {
             var list = new List<Dictionary<string, object>>();

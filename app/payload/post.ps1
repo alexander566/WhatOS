@@ -33,6 +33,7 @@ $m=(Get-PartitionSupportedSize -DriveLetter C).SizeMax;
 Resize-Partition -DriveLetter C -Size $m -EA 0;
 foreach($b in (bcdedit /enum all | Out-String) -split "`r?`n`r?`n"){ if($b -match "WhatOS Installer"){ $g=[regex]::Match($b,"\{[0-9a-f-]+\}").Value;
 if($g){ bcdedit /delete $g /f } } };
+if((([regex]::Matches((bcdedit /enum osloader | Out-String),"(?m)^identifier")).Count) -gt 1){ bcdedit /timeout 30 | Out-Null };
 "done $(Get-Date)" | Set-Content C:\whatos-post.txt
 Get-Partition | Format-Table PartitionNumber,DriveLetter,Size,Type -a | Out-String | Add-Content C:\whatos-post.txt
 bcdedit /enum all | Select-String description | Out-String | Add-Content C:\whatos-post.txt

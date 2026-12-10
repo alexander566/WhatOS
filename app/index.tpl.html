@@ -66,10 +66,10 @@ const APPS=[
  {k:"winapps",h:"Windows apps",req:0,multi:1,note:"All kept. Tap the ones you don't want.",o:[["Photos","#2B6CB0","Ph"],["Notepad","#4A5568","Np"],["Snipping Tool","#B83280","Sn"],["Terminal","#2D3748","Tm"],["Calculator","#4A5568","Ca"],["Paint","#2B6CB0","Pa"],["Camera","#2D3748","Cm"]]}
 ];
 const M={tab:0,data:null,diff:null,busy:false,checking:false};
-const S={p:0,win:null,iso:null,ed:null,method:null,def:null,xbox:null,store:null,mitig:"keep",apps:{},ok:false,info:null,run:null};
+const S={p:0,win:null,iso:null,ed:null,method:null,def:null,xbox:null,store:null,mitig:"keep",apps:{},ok:false,info:null,run:null,kg:null,keep:new Set(),keepTo:null};
 const initApps=()=>APPS.forEach(a=>S.apps[a.k]=new Set(a.k==="winapps"?a.o.map(o=>o[0]):[]));initApps();
-const PAGES=["welcome","win","edition","method","target","defender",...APPS.map((_,i)=>"app"+i),"confirm","install"];
-const railOf=p=>["welcome","win","edition"].includes(p)?0:["method","target"].includes(p)?1:p==="defender"?2:p.startsWith("app")?3:p==="confirm"?4:5;
+const PAGES=["welcome","win","edition","method","target","keep","defender",...APPS.map((_,i)=>"app"+i),"confirm","install"];
+const railOf=p=>["welcome","win","edition"].includes(p)?0:["method","target","keep"].includes(p)?1:p==="defender"?2:p.startsWith("app")?3:p==="confirm"?4:5;
 const $=s=>document.querySelector(s);
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const GBf=b=>b>=1e12?(b/1e12).toFixed(1)+" TB":Math.round(b/1e9)+" GB";
@@ -79,12 +79,16 @@ const svgDisk='<svg width="28" height="28" viewBox="0 0 24 24" fill="none" strok
 const svgIso='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>';
 const steps=()=>{const u=S.method==="usb",m=u?"Make USB stick":"Make installer space";return S.win==="whatos"?["Check",m,"Download Windows","Build installer","Add WhatOS"]:["Check",m,"Copy Windows","Add WhatOS"]};
 const usbOf=n=>S.info&&S.info.usbs?S.info.usbs.find(u=>u.n===n):null;
+const keepGames=()=>S.kg?S.kg.games.filter(g=>S.keep.has(g.id)):[];
+const keepDrive=()=>S.kg&&S.kg.drives.find(d=>d.l===S.keepTo);
+const keepNeed=()=>{const g=keepGames();return g.reduce((a,x)=>a+x.size,0)+(g.some(x=>x.store==="riot")?S.kg.riotClient:0)};
 const need=()=>S.win==="whatos"?6.3e9:S.iso?S.iso.size+1073741824:9e9;
 
 function canNext(){
   const p=PAGES[S.p];
   if(p==="win")return S.win==="whatos"||(S.win==="iso"&&!!S.iso); if(p==="edition")return !!S.ed; if(p==="method")return !!S.method;
   if(p==="target"){if(S.method==="usb")return S.usb!=null&&!!usbOf(S.usb)&&usbOf(S.usb).size>need()+2.7e9;return !!S.info&&S.info.uefi===S.info.gpt&&(S.info.cSize-S.info.cMin)>need()+2147483648}
+  if(p==="keep"){if(!S.kg)return false;if(!S.keep.size)return true;const d=keepDrive();return !!d&&keepNeed()<d.free-1073741824}
   if(p==="defender")return !!(S.def&&S.xbox&&S.store);
   if(p.startsWith("app")){const a=APPS[+p.slice(3)];return !a.req||S.apps[a.k].size>0}
   if(p==="confirm")return S.ok; return true;
@@ -318,6 +322,19 @@ function render(){
        <div class="legend"><span><i style="background:#2A3A52"></i>Windows</span><span><i style="background:#7A4CE0"></i>Temporary installer</span><span><i style="background:#1D2633"></i>Free</span></div>
        ${I.bitlocker?'<div class="warnbox">BitLocker is on for C:. That is fine, C: is replaced anyway.</div>':''}${bad==="VSS"?`<div class="warnbox">Windows restore points are in the way. Delete them to make room. Your files stay, and C: is replaced anyway.<br><button class="btn" id="freevss" style="margin-top:10px">${S.vssBusy?"Deleting…":"Delete restore points"}</button></div>`:bad?`<div class="warnbox">${bad}</div>`:''}`;
       const fv=$("#freevss");if(fv)fv.onclick=()=>{if(S.vssBusy)return;S.vssBusy=true;host.send({cmd:"freevss"});render()};}}
+  if(p==="keep"){const K=S.kg;
+    if(!K){if(!S.kgAsked){S.kgAsked=1;host.send({cmd:"keepscan"})}P.innerHTML=`<h1>Looking for games…</h1><p class="sub">Steam and Riot games on C:.</p>`;}
+    else{const G=K.games,D=K.drives,st={steam:"Steam",riot:"Riot"};
+      const oth=K.other&&K.other.length?`<p class="sub" style="margin:0">Steam games already on ${esc([...new Set(K.other.map(o=>o.slice(0,2)))].join(", "))} stay there and come back by themselves.</p>`:"";
+      if(!G.length)P.innerHTML=`<h1>Keep your games?</h1><p class="sub">No Steam or Riot games found on C:.</p>${oth}`;
+      else if(!D.length)P.innerHTML=`<h1>Keep your games?</h1><p class="sub">Games on C: are erased. To keep them you need a second drive (not the USB stick).</p><div class="krs">${G.map(g=>`<div class="kr"><span class="kt">${esc(g.name)}<small>${st[g.store]} · ${GBf(g.size)}</small></span></div>`).join("")}</div>`;
+      else{const d=keepDrive(),n=keepNeed(),over=d&&S.keep.size&&n>=d.free-1073741824;
+        P.innerHTML=`<h1>Keep your games?</h1><p class="sub">Ticked games are copied to another drive now and show up in Steam or Riot after install. No new download.</p>
+        <div class="krs">${G.map(g=>`<label class="kr arow"><input type="checkbox" class="ack" data-g="${esc(g.id)}" ${S.keep.has(g.id)?"checked":""}><span class="kt">${esc(g.name)}<small>${st[g.store]} · ${GBf(g.size)}${g.partial?" · download not finished, it goes on":""}</small></span></label>`).join("")}</div>
+        <div class="kr"><span class="kt">Copy to<small>${S.keep.size?GBf(n)+" needed":"Pick games first"}${keepGames().some(x=>x.store==="riot")?" · includes Riot Client":""}</small></span><span class="seg">${D.map(x=>`<button class="${x.l===S.keepTo?"on":""}" data-d="${x.l}">${x.l}: · ${GBf(x.free)} free</button>`).join("")}</span></div>
+        ${over?`<div class="warnbox">Not enough space on ${S.keepTo}:. Untick a game or pick another drive.</div>`:""}${oth}`;
+        P.querySelectorAll("[data-g]").forEach(c=>c.onchange=()=>{if(c.checked)S.keep.add(c.dataset.g);else S.keep.delete(c.dataset.g);render()});
+        P.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{S.keepTo=b.dataset.d;render()});}}}
   if(p==="defender"){const q=(k,ic,col,t,d)=>`<div class="kr"><span class="ic sm" style="background:${col}">${ic}</span><span class="kt">${t}<small>${d}</small></span><span class="seg"><button class="${S[k]==="keep"?"on":""}" data-k="${k}:keep">Keep</button><button class="${S[k]==="remove"?"on rm":""}" data-k="${k}:remove">Remove</button></span></div>`;
     P.innerHTML=`<h1>Keep or remove?</h1><div class="krs">${q("def",'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/></svg>',"#2F855A","Defender","Antivirus")}${q("xbox",'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M7 8h10a4 4 0 0 1 4 4v1.5a3 3 0 0 1-5.3 1.9L14.5 14h-5l-1.2 1.4A3 3 0 0 1 3 13.5V12a4 4 0 0 1 4-4z"/><path d="M8 10.5v3M6.5 12h3"/></svg>',"#107C10","Xbox","App, Game Bar, Game Pass")}${q("store",'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8h16l-1.2 11a2 2 0 0 1-2 1.8H7.2a2 2 0 0 1-2-1.8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',"#3182CE","Store","Store apps")}${q("mitig",'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>',"#6B46C1","CPU security patches","Expert · removing gives about 3-7% more FPS")}</div>${S.def==="remove"?'<p class="mono" style="margin:0;color:var(--warn)">No antivirus. Only open files you trust.</p>':''}${S.mitig==="remove"?'<p class="mono" style="margin:0;color:var(--warn)">Spectre/Meltdown patches off. Only for gaming PCs you trust.</p>':''}`;
     P.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{const [k,v]=b.dataset.k.split(":");S[k]=v;render()});
@@ -326,12 +343,12 @@ function render(){
     P.innerHTML=`<span class="pill ${a.req?'req':''}">${a.req?'Required':'Optional'} · ${i+1}/${APPS.length}</span><h1>${a.h}</h1>${a.note?`<p class="sub">${a.note}</p>`:a.multi?'<p class="sub">Pick any.</p>':''}<div class="grid">${a.o.map(([n,c,ic])=>card(n,ic,c,n,"",sel.has(n))).join("")}</div>`;
     if(a.req&&!sel.size)$("#hint").textContent="Pick one to continue";}
   if(p==="confirm"){const apps=APPS.flatMap(a=>[...S.apps[a.k]]),w=S.win==="whatos";
-    P.innerHTML=`<h1>Ready</h1><div class="sum"><div><small>Windows</small>${w?"WhatOS · Windows 11 from Microsoft":"My own ISO · "+esc(S.iso.name)}</div>${w?`<div><small>Edition</small>${{auto:"Auto ("+S.info.edition+")",home:"Home",pro:"Pro"}[S.ed]}</div><div><small>Defender · Xbox · Store</small>${[S.def,S.xbox,S.store].map(v=>v==="keep"?"Keep":"Remove").join(" · ")}${S.mitig==="remove"?"<br>CPU patches off":""}</div>`:''}<div><small>Method</small>${S.method==="usb"?"USB stick · "+esc(usbOf(S.usb).name):"No USB ("+GBf(need())+" on C:)"}</div><div><small>Install on</small>${S.method==="usb"?"Pick after you boot the stick":"C: · replaces this Windows"}</div><div style="grid-column:1/-1"><small>Apps${w?" · "+apps.length:""}</small>${w?esc(apps.join(" · "))||"None":"Only with WhatOS"}</div></div>
+    P.innerHTML=`<h1>Ready</h1><div class="sum"><div><small>Windows</small>${w?"WhatOS · Windows 11 from Microsoft":"My own ISO · "+esc(S.iso.name)}</div>${w?`<div><small>Edition</small>${{auto:"Auto ("+S.info.edition+")",home:"Home",pro:"Pro"}[S.ed]}</div><div><small>Defender · Xbox · Store</small>${[S.def,S.xbox,S.store].map(v=>v==="keep"?"Keep":"Remove").join(" · ")}${S.mitig==="remove"?"<br>CPU patches off":""}</div>`:''}<div><small>Method</small>${S.method==="usb"?"USB stick · "+esc(usbOf(S.usb).name):"No USB ("+GBf(need())+" on C:)"}</div><div><small>Install on</small>${S.method==="usb"?"Pick after you boot the stick":"C: · replaces this Windows"}</div>${keepGames().length?`<div style="grid-column:1/-1"><small>Keep games · to ${S.keepTo}:</small>${esc(keepGames().map(g=>g.name).join(" · "))}</div>`:""}<div style="grid-column:1/-1"><small>Apps${w?" · "+apps.length:""}</small>${w?esc(apps.join(" · "))||"None":"Only with WhatOS"}</div></div>
     <div class="warnbox">${S.method==="usb"?"The USB stick is erased now. On the PC you boot it on, you choose the drive before anything is erased.":"After restart everything on C: is erased. Other drives are kept."} Name, password and Wi-Fi are set on the normal Windows screens.</div><label class="chk"><input type="checkbox" id="ok" ${S.ok?'checked':''}>I backed up my files</label>`;
     $("#ok").onchange=e=>{S.ok=e.target.checked;$("#next").disabled=!canNext()};}
   if(p==="install"){if(S.run&&$("#ph"))return;
     P.innerHTML=`<h1 id="ph">Preparing…</h1><p class="sub mono" id="pt">${S.method==="usb"?"Only the USB stick is changed.":"Nothing is erased until you restart."}</p><div class="prog">${steps().map((s,i)=>`<div class="ps" data-i="${i}"><span class="s">${i+1}</span><span>${s}</span><span class="mono pc"></span><span class="b"><i></i></span></div>`).join("")}</div><div class="fin" id="fin"></div>`;
-    if(!S.run){S.run=1;host.send({cmd:"prepare",picks:{win:S.win,usb:S.usb,iso:S.win==="iso"?S.iso.path:null,ed:S.ed,method:S.method,def:S.def,xbox:S.xbox,store:S.store,mitig:S.mitig,apps:Object.fromEntries(APPS.map(a=>[a.k,[...S.apps[a.k]]]))}})}}
+    if(!S.run){S.run=1;host.send({cmd:"prepare",picks:{win:S.win,usb:S.usb,iso:S.win==="iso"?S.iso.path:null,ed:S.ed,method:S.method,def:S.def,xbox:S.xbox,store:S.store,mitig:S.mitig,apps:Object.fromEntries(APPS.map(a=>[a.k,[...S.apps[a.k]]])),keep:keepGames().length?{to:S.keepTo,games:keepGames(),other:S.kg.other||[],riotClient:S.kg.riotClient||0}:(S.kg&&S.kg.other&&S.kg.other.length?{to:null,games:[],other:S.kg.other}:null)}})}}
   if(p==="welcome"&&S.last)$("#uselast").onclick=()=>{const L=S.last;S.win=L.win==="iso"?null:L.win;S.ed=L.ed;S.def=L.def;S.xbox=L.xbox;S.store=L.store;S.mitig=L.mitig||"keep";
     APPS.forEach(a=>{S.apps[a.k]=new Set((L.apps&&L.apps[a.k])||[])});S.p=PAGES.indexOf(S.win?"method":"win");render()};
   P.style.zoom=1;if(P.scrollHeight>P.clientHeight+1)P.style.zoom=Math.max(.6,(P.clientHeight/P.scrollHeight)*.98);
@@ -386,14 +403,15 @@ window.chrome.webview.addEventListener("message",e=>{const m=e.data;
   if(m.type==="diff"){M.checking=false;M.diff=m.data||{err:m.err||"Could not check for updates."};renderTW()}
   if(m.type==="updated"){M.busy=false;M.diff=null;M.data=m.data||M.data;renderTW()}
   if(m.type==="uninstalled"){M.busy=false;T.page="backup";$("#inst").hidden=true;$("#tw").hidden=false;$("#tw").innerHTML=`<h1>WhatOS removed</h1><p class="sub">Windows defaults are back. Restart your PC to finish.</p><div class="fin"><button class="btn pri" id="rb">Restart now</button><button class="btn" id="cl">Later</button></div>`;$("#rb").onclick=()=>host.send({cmd:"reboot"});$("#cl").onclick=()=>host.send({cmd:"close"})}
+  if(m.type==="keep"){S.kg=m.data||{games:[],drives:[],other:[],riotClient:0};if(!S.keepTo&&S.kg.drives.length)S.keepTo=[...S.kg.drives].sort((a,b)=>b.free-a.free)[0].l;if(PAGES[S.p]==="keep")render()}
   if(m.type==="iso"){if(m.path)S.iso=m;render()}
   if(m.type==="ps"){const f=m.line.split("|");if(f[0]==="step")step(+f[1],+f[2],f.slice(3).join("|"));if(f[0]==="done"&&f[1]==="usb"){step(steps().length,0,"");$("#ph").textContent="USB stick ready";$("#pt").textContent="Plug it into any PC, start from it (boot menu key, often F12, F11 or Esc) and pick the drive.";$("#fin").innerHTML='<button class="btn pri" id="cl">Close</button>';$("#cl").onclick=()=>host.send({cmd:"close"})}else if(f[0]==="done"){if(S.rm){$("#ph").textContent="Installer removed";$("#pt").textContent="This PC is back to normal.";$("#fin").innerHTML='<button class="btn pri" id="cl">Close</button>';$("#cl").onclick=()=>host.send({cmd:"close"})}else if(f[1]!=="restart")finished()}if(f[0]==="error")failed(f.slice(1).join("|"))}
   if(m.type==="exit"&&m.code!==0&&!$("#again"))failed("Something went wrong. Log: %TEMP%\\WhatOS\\prepare.log");
   if(m.type==="error")failed(m.msg);
 });
-$("#next").onclick=()=>{if(canNext()){S.p++;while(skip(S.p))S.p++;render()}};
+$("#next").onclick=()=>{if(canNext()){if(PAGES[S.p]==="keep"&&(keepGames().some(g=>g.store==="steam")||(S.kg&&S.kg.other&&S.kg.other.length)))S.apps.games.add("Steam");S.p++;while(skip(S.p))S.p++;render()}};
 $("#back").onclick=()=>{S.p--;while(skip(S.p))S.p--;render()};
-const skip=i=>S.win==="iso"&&(PAGES[i].startsWith("app")||["edition","defender"].includes(PAGES[i]));
+const skip=i=>S.win==="iso"&&(PAGES[i].startsWith("app")||["edition","defender","keep"].includes(PAGES[i]));
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&document.activeElement===document.body&&!$("#next").disabled&&!$("#next").hidden)$("#next").click()});
 window.addEventListener("resize",()=>{if(T.page==="install"&&PAGES[S.p]!=="install")render()});
 $("#q").addEventListener("input",e=>{T.q=e.target.value.trim();renderTW()});

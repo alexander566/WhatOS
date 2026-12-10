@@ -105,6 +105,66 @@ Set-Content "$drv\uuid.txt" (Get-CimInstance Win32_ComputerSystemProduct).UUID -
 $drvSize = [long](Get-ChildItem $drv -Recurse -File -EA 0 | Measure-Object Length -Sum).Sum
 L "drivers $([math]::Round($drvSize / 1MB)) MB, wifi profiles $(@(Get-ChildItem "$drv\wifi" -EA 0).Count), uuid $(Get-Content "$drv\uuid.txt")"
 $need += $drvSize + 64MB
+if ($whatos -and $picks.keep) {
+    $K = $picks.keep
+    $kd = "$Payload\keep"
+    Remove-Item $kd -Recurse -Force -EA 0
+    New-Item -ItemType Directory $kd -Force | Out-Null
+    $kj = [ordered]@{ steam = @(@($K.other) | ? { $_ }); riot = $null }
+    $G = @($K.games | ? { $_ })
+    if ($G.Count) {
+        $T = "$($K.to):"
+        if (-not (Test-Path "$T\")) { Fail "Drive $T was not found." }
+        $rg = @($G | ? { $_.store -eq 'riot' })
+        $tot = [long]0; foreach ($g in $G) { $tot += [long]$g.size }
+        $rcDir = if ($rg.Count) { Join-Path $rg[0].root 'Riot Client' } else { $null }
+        $jobs = New-Object System.Collections.ArrayList
+        $tl = @(@($K.other) | ? { $_ -like "$T*" }) | select -First 1
+        if (-not $tl) { $tl = "$T\SteamLibrary" }
+        foreach ($g in @($G | ? { $_.store -eq 'steam' })) {
+            $sa = Join-Path $g.lib 'steamapps'; $da = "$tl\steamapps"
+            foreach ($r in "common\$($g.dir)", "downloading\$($g.appid)", "workshop\content\$($g.appid)") { if (Test-Path "$sa\$r") { [void]$jobs.Add(@{ s = "$sa\$r"; d = "$da\$r"; n = $g.name }) } }
+        }
+        $rr = "$T\Riot Games"
+        foreach ($g in $rg) { [void]$jobs.Add(@{ s = (Join-Path $g.root $g.dir); d = "$rr\$($g.dir)"; n = $g.name }) }
+        if ($rcDir -and (Test-Path $rcDir)) { [void]$jobs.Add(@{ s = $rcDir; d = "$rr\Riot Client"; n = 'Riot Client' }); $tot += [long]$picks.keep.riotClient }
+        $free = (Get-PSDrive $K.to).Free
+        if ($free -lt $tot + 1GB) { Fail ("Not enough space on {0} for the games. It needs {1:N1} GB, {2:N1} GB is free." -f $T, (($tot + 1GB) / 1GB), ($free / 1GB)) }
+        P 0 62 'Closing Steam and Riot'
+        $sx = Get-Process steam -EA 0 | select -First 1 -ExpandProperty Path
+        if ($sx) { Start-Process $sx '-shutdown' -EA 0; for ($w = 0; $w -lt 20 -and (Get-Process steam -EA 0); $w++) { Start-Sleep 1 } }
+        Get-Process steam, steamwebhelper, RiotClientServices, RiotClientUx, RiotClientUxRender, 'Riot Client', VALORANT, 'VALORANT-Win64-Shipping', LeagueClient, 'League of Legends' -EA 0 | Stop-Process -Force -EA 0
+        Start-Sleep 2
+        $done = [long]0
+        foreach ($j in $jobs) {
+            $ss = [long](Get-ChildItem $j.s -Recurse -File -Force -EA 0 | Measure-Object Length -Sum).Sum
+            L "keep copy $($j.s) -> $($j.d) $([math]::Round($ss / 1GB, 2)) GB"
+            $rp = Start-Process robocopy.exe -ArgumentList "`"$($j.s)`" `"$($j.d)`" /E /COPY:DAT /DCOPY:T /XJ /MT:16 /R:1 /W:1 /NFL /NDL /NJH /NJS /NP" -WindowStyle Hidden -PassThru
+            $null = $rp.Handle
+            while (-not $rp.WaitForExit(5000)) {
+                $now = [long](Get-ChildItem $j.d -Recurse -File -Force -EA 0 | Measure-Object Length -Sum).Sum
+                $c = [math]::Min($tot, $done + $now)
+                P 0 ([int](62 + 36 * $c / [math]::Max($tot, 1))) ("Copying games - {0} - {1:N1} of {2:N1} GB" -f $j.n, ($c / 1GB), ($tot / 1GB))
+            }
+            if ($rp.ExitCode -ge 8) { Fail "Could not copy $($j.n) to $T (robocopy $($rp.ExitCode)). Nothing was erased." }
+            $done += $ss
+        }
+        foreach ($g in @($G | ? { $_.store -eq 'steam' })) {
+            $sa = Join-Path $g.lib 'steamapps'
+            Copy-Item "$sa\appmanifest_$($g.appid).acf" "$tl\steamapps\" -Force
+            if (Test-Path "$sa\workshop\appworkshop_$($g.appid).acf") { New-Item -ItemType Directory "$tl\steamapps\workshop" -Force | Out-Null; Copy-Item "$sa\workshop\appworkshop_$($g.appid).acf" "$tl\steamapps\workshop\" -Force }
+        }
+        if (@($G | ? { $_.store -eq 'steam' }).Count) { $kj.steam = @(@($kj.steam) + $tl | select -Unique) }
+        if ($rg.Count) {
+            $pd = Join-Path $env:ProgramData 'Riot Games'
+            if (Test-Path $pd) { robocopy.exe "$pd" "$kd\riot" /E /XF *lockfile /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }
+            $kj.riot = [ordered]@{ from = ($rg[0].root -replace '\\', '/').TrimEnd('/'); to = ($rr -replace '\\', '/'); games = @($rg | % { $_.id -replace '^riot:', '' }) }
+        }
+        L "keep done $([math]::Round($done / 1GB, 1)) GB to $T"
+    }
+    $kj | ConvertTo-Json -Depth 5 | Set-Content "$kd\keep.json" -Encoding UTF8
+    L "keep $($kj | ConvertTo-Json -Compress -Depth 5)"
+}
 if ($usb) {
     if ($ud.Size -lt $need + 2.5GB) { Fail ("The USB stick is too small. It needs {0:N0} GB or more." -f (($need + 2.5GB) / 1GB)) }
     L "usb disk $($ud.Number) $($ud.FriendlyName) $($ud.Size)"
@@ -226,6 +286,7 @@ Remove-Item $drv -Recurse -Force -EA 0
 if ($picks.report) { Set-Content "$H\report.url" $picks.report -Encoding ascii }
 if ($whatos) {
     Copy-Item "$Payload\pe.xml", "$Payload\offline.cmd", "$Payload\whatos-prep.ps1", "$Payload\edge.ps1", "$Payload\updates.ps1", "$Payload\update-check.ps1", "$Payload\tweaks.json", "$Payload\logo.png", "$Payload\whatos-wallpaper.jpg", "$Payload\whatos.theme" $H
+    if (Test-Path "$Payload\keep\keep.json") { Copy-Item "$Payload\keep" "$H\keep" -Recurse -Force; Copy-Item "$Payload\keep.ps1" $H }
     if (Test-Path "$Payload\WhatOS.exe") { Copy-Item "$Payload\WhatOS.exe", "$Payload\WhatOSLink.exe", "$Payload\WhatOSRam.exe", "$Payload\WhatOSGame.exe" $H }
     $b = { param($v) if ($v -eq 'remove') { '0' } else { '1' } }
     $keep = @()

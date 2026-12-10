@@ -484,6 +484,8 @@ static DWORD WINAPI worker(LPVOID a)
     set_progress(3, 0.6);
     swprintf(c, 1024, L"bcdedit /store %lc:\\%ls\\BCD /set {default} disabledynamictick yes", g_sl, g_bios ? L"Boot" : L"EFI\\Microsoft\\Boot");
     run(c, 3);
+    swprintf(c, 1024, L"bcdedit /store %lc:\\%ls\\BCD /timeout 0", g_sl, g_bios ? L"Boot" : L"EFI\\Microsoft\\Boot");
+    run(c, 3);
     set_progress(4, 0.5);
     flush_vol('T');
     if (g_sl != L'T') flush_vol(g_sl);
