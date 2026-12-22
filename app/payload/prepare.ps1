@@ -52,6 +52,24 @@ function Get-File($url, $dst, $size, $step) {
     Fail 'The download kept failing. Check the internet connection and try again.'
 }
 
+function Get-BootStorage($n) {
+    $dd = Get-CimInstance Win32_DiskDrive -Filter "Index=$n" -EA 0
+    $id = $dd.PNPDeviceID
+    for ($i = 0; $id -and $i -lt 12; $i++) {
+        $id = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_Parent' -EA 0).Data
+        if (-not $id -or $id -like 'HTREE*') { break }
+        $q = @{}
+        Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverInfPath', 'DEVPKEY_Device_Class', 'DEVPKEY_Device_FriendlyName', 'DEVPKEY_Device_DeviceDesc' -EA 0 | % { $q[$_.KeyName] = $_.Data }
+        $nm = $q['DEVPKEY_Device_FriendlyName']; if (-not $nm) { $nm = $q['DEVPKEY_Device_DeviceDesc'] }
+        [pscustomobject]@{ id = $id; inf = "$($q['DEVPKEY_Device_DriverInfPath'])"; class = "$($q['DEVPKEY_Device_Class'])"; name = "$nm" }
+    }
+}
+function Get-WimBootIndex($wim) {
+    $f = [IO.File]::Open($wim, 'Open', 'Read', 'ReadWrite'); $b = New-Object byte[] 4
+    try { [void]$f.Seek(0x78, 'Begin'); [void]$f.Read($b, 0, 4) } finally { $f.Close() }
+    [BitConverter]::ToInt32($b, 0)
+}
+
 P 0 0 'Checking this PC'
 if ($usb) {
     $ud = Get-Disk -Number ([int]$picks.usb) -EA 0
@@ -102,6 +120,32 @@ New-Item -ItemType Directory "$drv\d", "$drv\wifi" -Force | Out-Null
 try { Export-WindowsDriver -Online -Destination "$drv\d" -EA Stop | Out-Null } catch { L "driver export: $($_.Exception.Message)" }
 netsh wlan export profile key=clear folder="$drv\wifi" 2>&1 | Out-Null
 Set-Content "$drv\uuid.txt" (Get-CimInstance Win32_ComputerSystemProduct).UUID -Encoding ascii
+P 0 61 'Checking the storage controller'
+$sd = "$drv\storage"
+New-Item -ItemType Directory $sd -Force | Out-Null
+$sysDisk = (Get-Partition -DriveLetter C).DiskNumber
+$chain = @(Get-BootStorage $sysDisk)
+foreach ($x in $chain) { L "storage path: $($x.id) [$($x.class)] $($x.name) inf '$($x.inf)'" }
+$ctl = @($chain | ? { $_.class -in 'SCSIAdapter', 'HDC', 'SDHost' -or $_.id -match 'VEN_8086&DEV_(9A0B|467F|09AB|A77F|7D0B|AD0B)' })
+if (-not $ctl.Count) { $ctl = @($chain | select -First 1) }
+$cn = if ($ctl.Count) { "$($ctl[0].name) ($([regex]::Match($ctl[0].id, 'VEN_\w+&DEV_\w+').Value))" } else { 'unknown' }
+if (-not $usb -and (-not $ctl.Count -or @($ctl | ? { -not $_.inf }).Count)) { Fail "WhatOS could not tell which driver runs the Windows disk (controller: $cn). Nothing was changed. Use a USB stick instead." }
+$inboxStor = @($ctl | ? { $_.inf -and $_.inf -notmatch '^oem\d+\.inf$' } | % { $_.inf } | select -Unique)
+$needInf = @()
+foreach ($oem in @($ctl | ? { $_.inf -match '^oem\d+\.inf$' } | % { $_.inf } | select -Unique)) {
+    $dn = $null
+    try { $dn = Split-Path (Split-Path (@(Get-WindowsDriver -Online -Driver $oem -EA Stop)[0].OriginalFileName)) -Leaf } catch { L "driver info ${oem}: $($_.Exception.Message)" }
+    $di = if ($dn) { Get-ChildItem "$drv\d\$dn" -Filter *.inf -EA 0 | select -First 1 }
+    if (-not $di) { Fail "The driver for this PC's storage controller could not be saved ($cn, $oem). Without it the installer can't see the disk. Nothing was changed." }
+    Copy-Item "$drv\d\$dn" "$sd\$dn" -Recurse -Force
+    $needInf += $di.Name
+}
+L "storage controller $cn, extra drivers: $(if ($needInf) { $needInf -join ', ' } else { 'none, built into Windows' })"
+if ($usb -and (Test-Path "$Payload\vmd.zip")) {
+    New-Item -ItemType Directory "$drv\vmd" -Force | Out-Null
+    Expand-Archive "$Payload\vmd.zip" "$drv\vmd" -Force
+    L "bundled Intel VMD driver: $(@(Get-ChildItem "$drv\vmd" -Recurse -Filter *.inf).Name -join ', ')"
+}
 $drvSize = [long](Get-ChildItem $drv -Recurse -File -EA 0 | Measure-Object Length -Sum).Sum
 L "drivers $([math]::Round($drvSize / 1MB)) MB, wifi profiles $(@(Get-ChildItem "$drv\wifi" -EA 0).Count), uuid $(Get-Content "$drv\uuid.txt")"
 $need += $drvSize + 64MB
@@ -347,13 +391,16 @@ if ($whatos -and (Test-Path "$H\pe.xml")) {
 }
 $applied = if ($whatos) { @($pick.ImageName; $(if ($picks.def -eq 'remove') { 'Defender removed' } else { 'Defender kept' }); 'WhatOS power plan') -join ' · ' } else { "$($pick.ImageName) · as-is" }
 if ($usb) { $ini = @('[whatpe]', "name=$($pick.ImageName)", 'pick=1', 'usb=1', "index=$($pick.ImageIndex)", 'fw=UEFI', "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
-else { $ini = @('[whatpe]', "inplace=$(if ($inplace) { 1 } else { 0 })", "name=$($pick.ImageName)", "serial=$serial", "part=$($c.PartitionNumber)", "efi=$($efi.PartitionNumber)", "index=$($pick.ImageIndex)", "fw=$(if ($bios) { 'BIOS' } else { 'UEFI' })", "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
+else { $ini = @('[whatpe]', "inplace=$(if ($inplace) { 1 } else { 0 })", "name=$($pick.ImageName)", "serial=$serial", "part=$($c.PartitionNumber)", "partoff=$($c.Offset)", "efi=$($efi.PartitionNumber)", "index=$($pick.ImageIndex)", "fw=$(if ($bios) { 'BIOS' } else { 'UEFI' })", "whatos=$(if($whatos){1}else{0})", "applied=$applied") }
 $ini | Set-Content "$H\whatpe.ini" -Encoding UTF8
 P $SA 20 'Adding WhatOS'
 $script:m = $m = Join-Path $env:TEMP 'WhatOS\mnt'
 if (Test-Path $m) { dism /Unmount-Wim /MountDir:$m /Discard /Quiet | Out-Null; Remove-Item $m -Recurse -Force -EA 0 }
 New-Item -ItemType Directory $m -Force | Out-Null
-$bi = if ((Get-WindowsImage -ImagePath $BW).Count -ge 2) { 2 } else { 1 }
+$bn = @(Get-WindowsImage -ImagePath $BW).Count
+$bi = Get-WimBootIndex $BW
+if ($bi -lt 1 -or $bi -gt $bn) { $bi = if ($bn -ge 2) { 2 } else { 1 } }
+L "boot.wim: $bn images, boots index $bi"
 dism /Mount-Wim /WimFile:"$BW" /Index:$bi /MountDir:$m /Quiet
 if ($LASTEXITCODE) { Fail "Could not open boot.wim (dism $LASTEXITCODE)." }
 P $SA 60 'Adding WhatOS'
@@ -362,6 +409,20 @@ Copy-Item "$env:windir\System32\findstr.exe" "$m\Windows\System32\" -Force
 Copy-Item "$env:windir\System32\en-US\findstr.exe.mui" "$m\Windows\System32\en-US\" -Force -EA 0
 Copy-Item "$env:windir\Fonts\segoeui.ttf" "$m\Windows\Fonts\" -Force -EA 0
 "[LaunchApps]`r`n%SYSTEMDRIVE%\Windows\System32\whatpe.exe`r`n" | Set-Content "$m\Windows\System32\winpeshl.ini" -Encoding ascii
+P $SA 65 'Adding storage drivers'
+$ErrorActionPreference = 'Continue'
+foreach ($x in 'storage', 'vmd') {
+    if (-not (Get-ChildItem "$H\drivers\$x" -Recurse -Filter *.inf -EA 0)) { continue }
+    $o = dism /Image:"$m" /Add-Driver /Driver:"$H\drivers\$x" /Recurse 2>&1
+    $dc = $LASTEXITCODE
+    L "boot.wim add-driver $x exit $dc"
+    if ($dc) { L ($o -join ' / '); if ($x -eq 'storage') { Fail "Could not add the storage driver to the installer (dism $dc). C: was not erased." } }
+}
+$ErrorActionPreference = 'Stop'
+$have = @(Get-WindowsDriver -Path $m)
+foreach ($d in $have) { L "boot.wim driver: $($d.Driver) $(Split-Path $d.OriginalFileName -Leaf) $($d.ProviderName) $($d.Version)" }
+foreach ($n in $needInf) { if (-not @($have | ? { (Split-Path $_.OriginalFileName -Leaf) -eq $n }).Count) { Fail "The storage driver $n is missing from the installer. C: was not erased." } }
+if (-not $usb) { foreach ($n in $inboxStor) { if (-not (Test-Path "$m\Windows\INF\$n")) { Fail "The installer has no driver for this PC's storage controller ($cn, $n). C: was not erased." } } }
 reg load HKLM\WHATPE "$m\Windows\System32\config\SYSTEM" | Out-Null
 foreach ($v in 'BypassTPMCheck', 'BypassSecureBootCheck', 'BypassRAMCheck', 'BypassCPUCheck') { reg add HKLM\WHATPE\Setup\LabConfig /v $v /t REG_DWORD /d 1 /f | Out-Null }
 [gc]::Collect(); Start-Sleep 1

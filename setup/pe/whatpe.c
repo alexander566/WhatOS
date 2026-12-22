@@ -23,7 +23,8 @@
 #define C_DANGER 0xFFFF6B6B
 #define C_TILE 0xFF2A3342
 
-enum { V_RUN, V_DONE, V_ERR, V_AGAIN, V_DISK, V_CONFIRM, V_SCAN };
+enum { V_RUN, V_DONE, V_ERR, V_AGAIN, V_DISK, V_CONFIRM, V_SCAN, V_ASK };
+enum { E_OTHER, E_NODISK, E_NOTAG, E_TARGET };
 enum { F_H1, F_BODY, F_SMALL, F_MONO, F_CD, F_BRAND, F_BTN, F_LOGO, F_N };
 #define NSTEP 5
 
@@ -38,7 +39,9 @@ static double g_frac;
 static DWORD g_t0, g_tick;
 static wchar_t g_H = 0, g_ini[MAX_PATH], g_name[128] = L"Windows 11", g_diskinfo[160], g_applied[256] = L"", g_errcmd[512], g_tail[6][160];
 static int g_tailn;
-static int g_bios;
+static int g_bios, g_errkind, g_touched, g_ok, g_tries, g_con;
+static ULONGLONG g_partoff;
+static wchar_t g_found[400], g_ctl[400], g_ask[300];
 static wchar_t g_sl = L'S';
 static int g_inplace, g_pick, g_usb, g_planned, g_whatos = 1, g_disk = 0, g_part = 3, g_efi = 1, g_index = 1;
 static wchar_t g_fw[16] = L"UEFI", g_serial[64] = L"";
@@ -174,36 +177,97 @@ static int serial_match(const wchar_t *dev)
     return !wcsncmp(a, b, la < lb ? la : lb);
 }
 
-static int find_disk_by_serial(void)
+static int drive_info(int d, wchar_t *model, wchar_t *serial, int *bus)
 {
-    char seen[512] = "serials:";
-    for (int d = 0; d < 32; d++) {
-        wchar_t p[40];
-        swprintf(p, 40, L"\\\\.\\PhysicalDrive%d", d);
-        HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        STORAGE_PROPERTY_QUERY q = {StorageDeviceProperty, PropertyStandardQuery};
-        BYTE b[1024] = {0};
-        DWORD r;
-        if (DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, b, sizeof b, &r, NULL)) {
-            STORAGE_DEVICE_DESCRIPTOR *dd = (STORAGE_DEVICE_DESCRIPTOR *)b;
-            if (dd->SerialNumberOffset && dd->SerialNumberOffset < r) {
-                wchar_t s[128];
-                MultiByteToWideChar(CP_ACP, 0, (char *)b + dd->SerialNumberOffset, -1, s, 128);
-                wchar_t *a = s, *e;
-                while (*a == ' ') a++;
-                e = a + wcslen(a);
-                while (e > a && e[-1] == ' ') *--e = 0;
-                char t[80];
-                snprintf(t, 80, " %d=[%ls]", d, a);
-                if (strlen(seen) + strlen(t) < sizeof seen) strcat(seen, t);
-                if (serial_match(a)) { CloseHandle(h); return d; }
-            }
+    wchar_t p[40];
+    swprintf(p, 40, L"\\\\.\\PhysicalDrive%d", d);
+    *model = *serial = 0;
+    *bus = 0;
+    HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    STORAGE_PROPERTY_QUERY q = {StorageDeviceProperty, PropertyStandardQuery};
+    BYTE b[1024] = {0};
+    DWORD r;
+    if (DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, b, sizeof b - 1, &r, NULL)) {
+        STORAGE_DEVICE_DESCRIPTOR *dd = (STORAGE_DEVICE_DESCRIPTOR *)b;
+        DWORD of[2] = {dd->ProductIdOffset, dd->SerialNumberOffset};
+        wchar_t *out[2] = {model, serial};
+        *bus = dd->BusType;
+        for (int i = 0; i < 2; i++) {
+            if (!of[i] || of[i] >= r) continue;
+            wchar_t s[128] = L"", *a = s, *e;
+            if (!MultiByteToWideChar(CP_ACP, 0, (char *)b + of[i], -1, s, 128)) continue;
+            while (*a == ' ') a++;
+            e = a + wcslen(a);
+            while (e > a && e[-1] == ' ') *--e = 0;
+            wcsncpy(out[i], a, 63);
+            out[i][63] = 0;
         }
-        CloseHandle(h);
     }
-    tail_add(seen, (int)strlen(seen));
-    return -1;
+    CloseHandle(h);
+    return 1;
+}
+
+static int list_drives(void)
+{
+    int n = 0;
+    wchar_t f[400] = L"";
+    for (int d = 0; d < 32; d++) {
+        wchar_t m[64], s[64], x[110];
+        int bus;
+        if (!drive_info(d, m, s, &bus)) continue;
+        plog(L"drive %d %ls serial [%ls] bus %d\r\n", d, m, s, bus);
+        if (bus != BusTypeUsb) n++;
+        swprintf(x, 110, L"%ls%ls%ls", *f ? L", " : L"", *m ? m : L"unnamed drive", bus == BusTypeUsb ? L" (USB)" : L"");
+        if (wcslen(f) + wcslen(x) < 399) wcscat(f, x);
+    }
+    EnterCriticalSection(&g_cs);
+    wcscpy(g_found, f);
+    LeaveCriticalSection(&g_cs);
+    return n;
+}
+
+static int is_vmd(const wchar_t *id)
+{
+    static const wchar_t *v[] = {L"9A0B", L"467F", L"09AB", L"A77F", L"7D0B", L"AD0B", NULL};
+    if (_wcsnicmp(id, L"VEN_8086&DEV_", 13)) return 0;
+    for (int i = 0; v[i]; i++) if (!_wcsnicmp(id + 13, v[i], 4)) return 1;
+    return 0;
+}
+
+static int list_controllers(void)
+{
+    HKEY pci, dev, in;
+    int vmd = 0;
+    wchar_t out[400] = L"", id[256], inst[256];
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Enum\\PCI", 0, KEY_READ, &pci)) return 0;
+    for (DWORD i = 0, n = 256; !RegEnumKeyExW(pci, i, id, &n, NULL, NULL, NULL, NULL); i++, n = 256) {
+        if (RegOpenKeyExW(pci, id, 0, KEY_READ, &dev)) continue;
+        for (DWORD j = 0, k = 256; !RegEnumKeyExW(dev, j, inst, &k, NULL, NULL, NULL, NULL); j++, k = 256) {
+            if (RegOpenKeyExW(dev, inst, 0, KEY_READ, &in)) continue;
+            static wchar_t cid[2050];
+            wchar_t svc[64] = L"", x[120];
+            DWORD c = 2048 * sizeof(wchar_t), t, sc = sizeof svc - sizeof(wchar_t);
+            int stor = 0, v = is_vmd(id);
+            memset(cid, 0, sizeof cid);
+            if (!RegQueryValueExW(in, L"CompatibleIDs", NULL, &t, (BYTE *)cid, &c))
+                for (wchar_t *q = cid; *q; q += wcslen(q) + 1) if (!_wcsnicmp(q, L"PCI\\CC_01", 9)) stor = 1;
+            RegQueryValueExW(in, L"Service", NULL, &t, (BYTE *)svc, &sc);
+            RegCloseKey(in);
+            if (!stor && !v) continue;
+            if (v) vmd = 1;
+            plog(L"storage controller %ls driver '%ls'%ls\r\n", id, svc, v ? L" (Intel VMD)" : L"");
+            swprintf(x, 120, L"%ls%.17ls%ls: %ls", *out ? L"\n" : L"", id, v ? L" (Intel VMD)" : L"", *svc ? svc : L"no driver");
+            if (wcslen(out) + wcslen(x) < 399) wcscat(out, x);
+            break;
+        }
+        RegCloseKey(dev);
+    }
+    RegCloseKey(pci);
+    EnterCriticalSection(&g_cs);
+    wcscpy(g_ctl, out);
+    LeaveCriticalSection(&g_cs);
+    return vmd;
 }
 
 static void read_diskinfo(void)
@@ -263,6 +327,7 @@ static void load_ini(void)
     g_disk = GetPrivateProfileIntW(L"whatpe", L"disk", g_disk, g_ini);
     g_part = GetPrivateProfileIntW(L"whatpe", L"part", g_part, g_ini);
     g_efi = GetPrivateProfileIntW(L"whatpe", L"efi", g_efi, g_ini);
+    { wchar_t o[32]; GetPrivateProfileStringW(L"whatpe", L"partoff", L"", o, 32, g_ini); g_partoff = _wcstoui64(o, NULL, 10); }
     g_index = GetPrivateProfileIntW(L"whatpe", L"index", g_index, g_ini);
     g_whatos = GetPrivateProfileIntW(L"whatpe", L"whatos", 1, g_ini);
     g_pick = GetPrivateProfileIntW(L"whatpe", L"pick", 0, g_ini);
@@ -311,6 +376,8 @@ static int same_pc(const wchar_t *f)
 }
 #include "disk.inc"
 
+static int fail(int step);
+
 static void flush_vol(wchar_t L)
 {
     wchar_t p[16];
@@ -351,6 +418,64 @@ static void keep_inplace(void)
     if (GetFileAttributesW(L"T:\\Windows") != INVALID_FILE_ATTRIBUTES) plog(L"old Windows folder still there\r\n");
     run(L"cmd /c label T: Windows", 0);
     set_progress(0, 0.9);
+}
+
+static int fail_kind(int kind, const wchar_t *cmd, const char *line)
+{
+    EnterCriticalSection(&g_cs);
+    g_errkind = kind;
+    wcsncpy(g_errcmd, cmd, 511);
+    LeaveCriticalSection(&g_cs);
+    tail_add(line, (int)strlen(line));
+    plog(L"%hs\r\n", line);
+    return fail(0);
+}
+
+static int verify_target(void)
+{
+    wchar_t p[16], m[64], s[64];
+    int bus;
+    STORAGE_DEVICE_NUMBER dn;
+    DWORD r;
+    static const wchar_t *cmd = L"check the Windows disk";
+    swprintf(p, 16, L"\\\\.\\%lc:", g_H);
+    HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    BOOL ok = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &dn, sizeof dn, &r, NULL);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (!ok) return fail_kind(E_TARGET, cmd, "Could not tell which disk holds the installer"), 0;
+    g_disk = dn.DeviceNumber;
+    drive_info(g_disk, m, s, &bus);
+    plog(L"target disk %d %ls serial [%ls], prepared [%ls]\r\n", g_disk, m, s, g_serial);
+    if (*g_serial && !serial_match(s)) return fail_kind(E_TARGET, cmd, "The disk serial number is not the one WhatOS was prepared for"), 0;
+    scan_disks();
+    Disk *k = NULL;
+    for (int i = 0; i < g_ndk; i++) if (g_dk[i].num == g_disk) k = &g_dk[i];
+    Part *t = NULL, *e = NULL;
+    for (int i = 0; k && i < k->np; i++) if (g_partoff ? k->p[i].off == g_partoff : k->p[i].num == g_part) t = &k->p[i];
+    if (!t || t->inst || t->kind) return fail_kind(E_TARGET, cmd, "The old Windows partition is not where it was when WhatOS was prepared"), 0;
+    g_part = t->num;
+    if (!g_bios && k->efi) g_efi = k->efi;
+    for (int i = 0; i < k->np; i++) if (k->p[i].num == g_efi) e = &k->p[i];
+    if (!e || e->inst || (!g_bios && e->kind != 1)) return fail_kind(E_TARGET, cmd, "The EFI/boot partition was not found on the Windows disk"), 0;
+    EnterCriticalSection(&g_cs);
+    swprintf(g_ask, 300, L"%ls \x00b7 %.0f GB\nPartition %d%ls%ls \x00b7 %.0f GB\nSerial %ls", *m ? m : L"Disk", GB(k->size), t->num, *t->label ? L" \x00b7 " : L"", t->label, GB(t->len), *s ? s : L"unknown");
+    LeaveCriticalSection(&g_cs);
+    return 1;
+}
+
+static void touch(void)
+{
+    wchar_t c[1024], id[64] = L"", *b, *e;
+    FILE *f;
+    g_touched = 1;
+    if (g_usb) return;
+    swprintf(c, 1024, L"%lc:\\whatos\\bcd.id", g_H);
+    if ((f = _wfopen(c, L"r, ccs=UTF-8"))) { fgetws(id, 64, f); fclose(f); }
+    if ((b = wcschr(id, L'{')) && (e = wcschr(b, L'}'))) {
+        e[1] = 0;
+        swprintf(c, 1024, L"bcdedit /default %ls", b);
+        if (run(c, 0)) plog(L"could not make the installer the default boot entry\r\n");
+    }
 }
 
 static int fail(int step)
@@ -394,6 +519,26 @@ static DWORD WINAPI worker_demo(LPVOID a)
     return 0;
 }
 
+static int has_inf(const wchar_t *sub)
+{
+    wchar_t p[MAX_PATH], q[MAX_PATH];
+    WIN32_FIND_DATAW fd, f2;
+    int ok = 0;
+    swprintf(p, MAX_PATH, L"%lc:\\whatos\\drivers\\%ls\\*", g_H, sub);
+    HANDLE h = FindFirstFileW(p, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        size_t n = wcslen(fd.cFileName);
+        if (n > 4 && !_wcsicmp(fd.cFileName + n - 4, L".inf")) ok = 1;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        swprintf(q, MAX_PATH, L"%lc:\\whatos\\drivers\\%ls\\%ls\\*.inf", g_H, sub, fd.cFileName);
+        HANDLE j = FindFirstFileW(q, &f2);
+        if (j != INVALID_HANDLE_VALUE) { ok = 1; FindClose(j); }
+    } while (!ok && FindNextFileW(h, &fd));
+    FindClose(h);
+    return ok;
+}
+
 static DWORD WINAPI worker(LPVOID a)
 {
     (void)a;
@@ -401,8 +546,16 @@ static DWORD WINAPI worker(LPVOID a)
     static int inited;
     set_progress(0, 0);
     if (!inited) { run(L"wpeinit", 0); inited = 1; }
-    if (!g_H) load_ini();
-    if (!g_H) { tail_add("WhatOS installer partition not found (no whatos.tag)", 53); wcscpy(g_errcmd, L"search C:..Z:\\whatos.tag"); return fail(0); }
+    g_errkind = E_OTHER;
+    for (int i = 0; i < 10 && !g_H; i++) {
+        if (i) Sleep(1000);
+        load_ini();
+    }
+    {
+        int n = list_drives(), v = list_controllers();
+        if (!n && (!g_H || g_usb)) return fail_kind(E_NODISK, L"search for drives", v ? "No internal drive found. This PC uses Intel VMD." : "No internal drive found.");
+        if (!g_H) return fail_kind(E_NOTAG, L"search C:..Z:\\whatos.tag", "WhatOS installer partition not found (no whatos.tag)");
+    }
     if (!g_force && !g_usb) {
         wchar_t fl[64];
         swprintf(fl, 64, L"%lc:\\whatos\\installed.flag", g_H);
@@ -437,11 +590,15 @@ static DWORD WINAPI worker(LPVOID a)
         if (!write_plan(L"X:\\f.txt")) return fail(0);
         plog(L"installer %lc: planned target disk %d type %d idx %d index %d\r\n", g_H, g_disk, g_ttype, g_tidx, g_index);
     } else {
-        if (*g_serial) {
-            int d = find_disk_by_serial();
-            swprintf(g_errcmd, 512, L"find disk with serial %ls", g_serial);
-            if (d < 0) { tail_add("Target disk serial not found", 28); return fail(0); }
-            g_disk = d;
+        if (!verify_target()) return 0;
+        if (!g_ok) {
+            read_diskinfo();
+            EnterCriticalSection(&g_cs);
+            g_view = V_ASK;
+            g_focus = -1;
+            LeaveCriticalSection(&g_cs);
+            PostMessage(g_wnd, WM_APP, 0, 0);
+            return 0;
         }
         read_diskinfo();
         plog(L"installer %lc: disk %d part %d efi %d index %d fw %ls\r\n", g_H, g_disk, g_part, g_efi, g_index, g_fw);
@@ -461,21 +618,11 @@ static DWORD WINAPI worker(LPVOID a)
         while (f && fgets(ln, sizeof ln, f)) logw(ln, (DWORD)strlen(ln));
         if (f) fclose(f);
     }
-    if (!g_usb) {
-        wchar_t id[64] = L"", *b, *e;
-        FILE *f;
-        swprintf(c, 1024, L"%lc:\\whatos\\bcd.id", g_H);
-        if ((f = _wfopen(c, L"r, ccs=UTF-8"))) { fgetws(id, 64, f); fclose(f); }
-        if ((b = wcschr(id, L'{')) && (e = wcschr(b, L'}'))) {
-            e[1] = 0;
-            swprintf(c, 1024, L"bcdedit /default %ls", b);
-            if (run(c, 0)) plog(L"could not make the installer the default boot entry\r\n");
-        }
-    }
+    if (g_planned || !g_inplace) touch();
     set_progress(0, 0.3);
     if (run(L"diskpart /s X:\\f.txt", 0)) return fail(0);
     if (GetFileAttributesW(L"T:\\") == INVALID_FILE_ATTRIBUTES || !(GetLogicalDrives() & (1u << (g_sl - L'A')))) { tail_add("T: or S: missing after diskpart", 31); return fail(0); }
-    if (g_inplace && !g_planned) keep_inplace();
+    if (g_inplace && !g_planned) { touch(); keep_inplace(); }
     set_progress(1, 0);
     wchar_t img[64];
     swprintf(img, 64, L"%lc:\\sources\\install.wim", g_H);
@@ -484,7 +631,19 @@ static DWORD WINAPI worker(LPVOID a)
     if (run(c, 1)) return fail(1);
     set_progress(2, 0);
     swprintf(c, 1024, L"%lc:\\whatos\\drivers\\uuid.txt", g_H);
-    if (same_pc(c)) {
+    int same = same_pc(c), sdrv = 0;
+    if (has_inf(L"storage")) {
+        swprintf(c, 1024, L"dism /Image:T:\\ /Add-Driver /Driver:%lc:\\whatos\\drivers\\storage /Recurse", g_H);
+        if (run(c, 2)) return fail(2);
+        sdrv = 1;
+    }
+    if (has_inf(L"vmd") && list_controllers()) {
+        swprintf(c, 1024, L"dism /Image:T:\\ /Add-Driver /Driver:%lc:\\whatos\\drivers\\vmd /Recurse", g_H);
+        if (run(c, 2)) return fail(2);
+        sdrv = 1;
+    }
+    if (sdrv) run(L"dism /Image:T:\\ /Get-Drivers", 2);
+    if (same) {
         swprintf(c, 1024, L"dism /Image:T:\\ /Add-Driver /Driver:%lc:\\whatos\\drivers\\d /Recurse", g_H);
         if (run(c, 2)) plog(L"add-driver had errors, continuing\r\n");
         swprintf(c, 1024, L"cmd /c xcopy /e /i /y /q %lc:\\whatos\\drivers\\wifi T:\\Windows\\Setup\\Scripts\\wifi", g_H);
@@ -549,6 +708,7 @@ static void start_work(void)
     g_step = 0;
     g_frac = 0;
     g_tailn = 0;
+    g_tries++;
     LeaveCriticalSection(&g_cs);
     g_t0 = GetTickCount();
     g_focus = 0;
@@ -563,12 +723,30 @@ static void do_reboot(void)
     ExitProcess(0);
 }
 
+static DWORD WINAPI console_wait(LPVOID p)
+{
+    while (WaitForSingleObject(p, 200) == WAIT_TIMEOUT) {
+        HWND f = GetForegroundWindow(), c = FindWindowW(L"ConsoleWindowClass", NULL);
+        if (c && (!f || f == g_wnd)) SetForegroundWindow(c);
+    }
+    CloseHandle(p);
+    PostMessage(g_wnd, WM_APP, 2, 0);
+    return 0;
+}
+
 static void open_console(void)
 {
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi;
     wchar_t c[] = L"cmd.exe";
-    if (CreateProcessW(NULL, c, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+    if (g_con) return;
+    g_con = 1;
+    SetWindowPos(g_wnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(g_wnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (!CreateProcessW(NULL, c, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi)) { PostMessage(g_wnd, WM_APP, 2, 0); return; }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(CreateThread(NULL, 0, console_wait, pi.hProcess, 0, NULL));
 }
 
 static GpFontFamily *fam(const wchar_t *const *names)
@@ -781,7 +959,7 @@ static void paint(HDC hdc, int W, int H)
             float h1 = text_h(g, STEP_T[i], F_BODY, tw), h2 = text_h(g, STEP_S[i], F_SMALL, tw);
             float ty = dy - (h1 + h2) / 2;
             text(g, STEP_T[i], F_BODY, tc, tx, ty, tw, 0);
-            text(g, g_usb && i == 4 ? L"Unplug the USB stick when the PC restarts" : STEP_S[i], F_SMALL, C_MUTED, tx, ty + h1, tw, 0);
+            text(g, g_usb && i == 4 ? L"Unplug the USB stick when the PC restarts" : i == 0 && !g_touched ? L"Looking for the installer files and the Windows disk" : STEP_S[i], F_SMALL, C_MUTED, tx, ty + h1, tw, 0);
             b[0] = 0;
             if (i < step) wcscpy(b, L"done");
             else if (i == step && i == 1) swprintf(b, 32, L"%d%%", (int)(frac * 100));
@@ -842,6 +1020,25 @@ static void paint(HDC hdc, int W, int H)
     } else if (view == V_SCAN) {
         y = H / 2.0f - 40 * S;
         text(g, L"Looking at the drives in this PC\x2026", F_H1, C_INK, cx, y, cw, 0);
+    } else if (view == V_ASK) {
+        wchar_t q[300];
+        EnterCriticalSection(&g_cs);
+        wcscpy(q, g_ask);
+        LeaveCriticalSection(&g_cs);
+        y = H / 2.0f - 190 * S;
+        y += text(g, L"Install Windows on this disk?", F_H1, C_INK, cx, y, cw, 0) + 6 * S;
+        y += text(g, L"Nothing has been erased yet.", F_BODY, C_MUTED, cx, y, cw, 0) + 18 * S;
+        float ah = text_h(g, q, F_BODY, cw - 32 * S) + 24 * S;
+        rrect(g, cx, y, cw, ah, 10 * S, C_PANEL, C_LINE, 1 * S);
+        text(g, q, F_BODY, C_INK, cx + 16 * S, y + 12 * S, cw - 32 * S, 0);
+        y += ah + 12 * S;
+        const wchar_t *er = g_inplace ? L"Everything on this partition is erased, except the games you chose to keep. Other drives are not touched." : L"Everything on this partition is erased. Other drives are not touched.";
+        ah = text_h(g, er, F_SMALL, cw - 32 * S) + 24 * S;
+        rrect(g, cx, y, cw, ah, 10 * S, 0xFF2A1518, C_DANGER, 1 * S);
+        text(g, er, F_SMALL, 0xFFFFD3D3, cx + 16 * S, y + 12 * S, cw - 32 * S, 0);
+        y += ah + 20 * S;
+        float bw = button(g, 0, L"Erase and install", cx, y, 1);
+        button(g, 1, L"Back to Windows", cx + bw + 10 * S, y, 0);
     } else if (view == V_AGAIN) {
         y = H / 2.0f - 120 * S;
         y += text(g, L"WhatOS is already installed", F_H1, C_INK, cx, y, cw, 0) + 6 * S;
@@ -854,26 +1051,41 @@ static void paint(HDC hdc, int W, int H)
         int fs = fail_s < 0 ? 0 : fail_s;
         swprintf(b, 256, L"%ls stopped", STEP_T[fs]);
         y += text(g, b, F_H1, C_INK, cx, y, cw, 0) + 6 * S;
-        const wchar_t *msg = fs == 0 ? L"The disk could not be prepared. Nothing was copied yet." :
+        const wchar_t *msg = !g_touched && g_errkind == E_NODISK ? L"The installer can't see any internal drive in this PC. Nothing was changed." :
+                             !g_touched && g_errkind == E_NOTAG ? L"The installer can see the drives in this PC, but none of them has the WhatOS installer files. Nothing was changed." :
+                             !g_touched && g_errkind == E_TARGET ? L"The Windows disk doesn't match what WhatOS prepared, so the installer stopped. Nothing was changed." :
+                             !g_touched ? L"The disk could not be prepared. Nothing was erased." :
+                             fs == 0 ? L"The disk could not be prepared. The old Windows partition may already be erased." :
                              fs == 1 ? L"Windows could not be written to the disk. The old Windows partition was already formatted, so this install needs to finish." :
                              L"Windows is copied, but a later step failed. The PC needs this step to finish before it can start.";
         y += text(g, msg, F_BODY, C_MUTED, cx, y, cw, 0) + 18 * S;
-        const wchar_t *what = L"Try again runs the install once more from the start. If it stops at the same place, the drive or the install files may be damaged: restart and use the WhatOS USB stick if you have one, or open the console to check the disk.";
+        const wchar_t *what = !g_touched && g_errkind == E_NODISK ? L"The installer is missing the driver for this PC's storage controller, or the drive is not connected. Go back to Windows, get the newest WhatOS and prepare again." :
+                              !g_touched && g_errkind == E_NOTAG ? L"The installer files may have been removed, or are on a drive that is not connected. Go back to Windows and prepare again." :
+                              !g_touched && g_errkind == E_TARGET ? L"Go back to Windows and prepare again, so WhatOS reads the disk as it is now." :
+                              L"Try again runs the install once more from the start. If it stops at the same place, the drive or the install files may be damaged: restart and use the WhatOS USB stick if you have one, or open the console to check the disk.";
         float bh = text_h(g, what, F_SMALL, cw - 32 * S) + text_h(g, L"What you can do", F_SMALL, cw) + 28 * S;
         rrect(g, cx, y, cw, bh, 10 * S, C_PANEL, C_DANGER, 1 * S);
         float yy = y + 14 * S;
         yy += text(g, L"What you can do", F_SMALL, C_INK, cx + 16 * S, yy, cw - 32 * S, 0);
         text(g, what, F_SMALL, C_MUTED, cx + 16 * S, yy + 2 * S, cw - 32 * S, 0);
         y += bh + 16 * S;
-        wchar_t lg[1400];
-        swprintf(lg, 1400, L"%ls", errcmd);
+        wchar_t lg[2200];
+        swprintf(lg, 2200, L"%ls", errcmd);
         for (int i = 0; i < tn; i++) { wcscat(lg, L"\n"); wcscat(lg, tail[i]); }
+        if (fs == 0 && (g_errkind == E_NODISK || g_errkind == E_NOTAG)) {
+            EnterCriticalSection(&g_cs);
+            if (*g_found) { wcscat(lg, L"\ndrives: "); wcsncat(lg, g_found, 200); }
+            if (*g_ctl) { wcscat(lg, L"\n"); wcsncat(lg, g_ctl, 300); }
+            LeaveCriticalSection(&g_cs);
+        }
         if (g_H) { wchar_t t[64]; swprintf(t, 64, L"\nlog saved: %lc:\\whatos\\whatpe.log", g_H); wcscat(lg, t); }
         y += text(g, lg, F_MONO, C_MUTED, cx, y, cw, 0) + 18 * S;
         float bw = button(g, 0, L"Try again", cx, y, 1);
-        button(g, 1, L"Open console", cx + bw + 10 * S, y, 0);
+        bw += 10 * S + button(g, 1, L"Open console", cx + bw + 10 * S, y, 0);
+        if (!g_touched) button(g, 2, g_usb ? L"Restart" : L"Back to Windows", cx + bw + 10 * S, y, 0);
         text(g, L"Shift+F10 opens a console", F_SMALL, C_MUTED, pad, H - pad - 16 * S, W / 2.0f, 0);
-        swprintf(b, 64, L"step %d of %d", fs + 1, NSTEP);
+        if (g_tries > 1) swprintf(b, 64, L"step %d of %d \x00b7 try %d", fs + 1, NSTEP, g_tries);
+        else swprintf(b, 64, L"step %d of %d", fs + 1, NSTEP);
         text(g, b, F_SMALL, C_MUTED, W / 2.0f, H - pad - 16 * S, W / 2.0f - pad, 2);
     }
     GdipDeleteGraphics(g);
@@ -885,6 +1097,9 @@ static void press(int i)
     if (g_view == V_DONE && i == 0) do_reboot();
     else if (g_view == V_ERR && i == 0) start_work();
     else if (g_view == V_ERR && i == 1) open_console();
+    else if (g_view == V_ERR && i == 2) do_reboot();
+    else if (g_view == V_ASK && i == 0) { g_ok = 1; start_work(); }
+    else if (g_view == V_ASK && i == 1) do_reboot();
     else if (g_view == V_AGAIN && i == 0) do_reboot();
     else if (g_view == V_AGAIN && i == 1) { g_force = 1; start_work(); }
 }
@@ -925,7 +1140,19 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         EndPaint(h, &ps);
         return 0;
     }
+    case WM_WINDOWPOSCHANGING:
+        if (g_con) ((WINDOWPOS *)l)->hwndInsertAfter = HWND_BOTTOM;
+        break;
+    case WM_MOUSEACTIVATE:
+        if (g_con) return MA_NOACTIVATE;
+        break;
     case WM_APP:
+        if (w == 2) {
+            g_con = 0;
+            if (!g_demo) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            SetForegroundWindow(h);
+            SetFocus(h);
+        }
         if (w == 1) { g_focus = 0; SetTimer(h, 2, 1000, NULL); }
         InvalidateRect(h, NULL, FALSE);
         return 0;
