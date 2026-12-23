@@ -1,5 +1,5 @@
 {
- "version": 4,
+ "version": 5,
  "groups": [
   {
    "id": "services",
@@ -1448,8 +1448,7 @@
    ],
    "page": "tweaks",
    "level": "Safe",
-   "rec": false,
-   "expert": true
+   "rec": true
   },
   {
    "id": "longpaths",
@@ -1642,6 +1641,320 @@
    ],
    "page": "tweaks",
    "level": "Expert",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "edgeextras",
+   "name": "Edge extras off",
+   "desc": "No sidebar, shopping, rewards, tips or first-run pages in Edge.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "HubsSidebarEnabled",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "EdgeShoppingAssistantEnabled",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "ShowMicrosoftRewards",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "PersonalizationReportingEnabled",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "ShowRecommendationsEnabled",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "SpotlightExperiencesAndRecommendationsEnabled",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+     "n": "HideFirstRunExperience",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true
+  },
+  {
+   "id": "appai",
+   "name": "AI in Notepad and Paint off",
+   "desc": "Removes the AI buttons from Notepad and Paint.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\WindowsNotepad",
+     "n": "DisableAIFeatures",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+     "n": "DisableCocreator",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+     "n": "DisableGenerativeFill",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
+     "n": "DisableImageCreator",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true
+  },
+  {
+   "id": "crossdevice",
+   "name": "Resume and nearby sharing off",
+   "desc": "No phone resume alerts and no sharing with nearby devices.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CrossDeviceResume\\Configuration",
+     "n": "IsResumeAllowed",
+     "v": 0
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP",
+     "n": "NearShareChannelUserAuthzPolicy",
+     "v": 0
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP",
+     "n": "CdpSessionUserAuthzPolicy",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true
+  },
+  {
+   "id": "searchhl",
+   "name": "Search highlights off",
+   "desc": "No daily pictures and trends in the search box.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+     "n": "IsDynamicSearchBoxEnabled",
+     "v": 0,
+     "d": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+     "n": "EnableDynamicContentInWSB",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true
+  },
+  {
+   "id": "startrecs",
+   "name": "Start and Explorer ads off",
+   "desc": "No recommended tips or account alerts in Start, no OneDrive ads in File Explorer.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+     "n": "Start_IrisRecommendations",
+     "v": 0,
+     "d": 1
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+     "n": "Start_AccountNotifications",
+     "v": 0,
+     "d": 1
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+     "n": "ShowSyncProviderNotifications",
+     "v": 0,
+     "d": 1
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested",
+     "n": "Enabled",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true
+  },
+  {
+   "id": "archive",
+   "name": "App archiving off",
+   "desc": "Windows does not remove apps you rarely use.",
+   "cat": "System",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Appx",
+     "n": "AllowAutomaticAppArchiving",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true
+  },
+  {
+   "id": "toasts",
+   "name": "All notifications off",
+   "desc": "No pop-ups from any app, Discord and Steam included.",
+   "cat": "Interface",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications",
+     "n": "ToastEnabled",
+     "v": 0,
+     "d": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Advanced",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "recents",
+   "name": "Recent files off",
+   "desc": "File Explorer and Start stop listing files you opened.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+     "n": "ShowRecent",
+     "v": 0
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+     "n": "ShowFrequent",
+     "v": 0
+    },
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+     "n": "Start_TrackDocs",
+     "v": 0,
+     "d": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "snapfly",
+   "name": "Snap layouts pop-up off",
+   "desc": "No layout menu when you point at the maximize button.",
+   "cat": "Interface",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+     "n": "EnableSnapAssistFlyout",
+     "v": 0,
+     "d": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "snap",
+   "name": "Window snapping off",
+   "desc": "Windows no longer resize when dragged to an edge.",
+   "cat": "Interface",
+   "ops": [
+    {
+     "r": "HKCU\\Control Panel\\Desktop",
+     "n": "WindowArrangementActive",
+     "t": "String",
+     "v": "0",
+     "d": "1"
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "cliphist",
+   "name": "Clipboard history off",
+   "desc": "Win+V stops keeping what you copy.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+     "n": "AllowClipboardHistory",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "setsync",
+   "name": "Settings sync off",
+   "desc": "Settings are not copied to your Microsoft account.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\SettingSync",
+     "n": "DisableSettingSync",
+     "v": 2
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\SettingSync",
+     "n": "DisableSettingSyncUserOverride",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "storagesense",
+   "name": "Storage Sense off",
+   "desc": "Windows does not clean files by itself.",
+   "cat": "System",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\StorageSense",
+     "n": "AllowStorageSenseGlobal",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
    "rec": false,
    "expert": true
   }

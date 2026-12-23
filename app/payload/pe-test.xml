@@ -31,7 +31,7 @@
    <AutoLogon><Enabled>true</Enabled><Username>test</Username><Password><Value>test</Value><PlainText>true</PlainText></Password><LogonCount>999</LogonCount></AutoLogon>
    <FirstLogonCommands>
     <SynchronousCommand wcm:action="add"><Order>1</Order><CommandLine>cmd /c for %d in (D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %d:\whatos\post.ps1 copy /y %d:\whatos\post.ps1 C:\Windows\Temp\whatos-post.ps1</CommandLine></SynchronousCommand>
-    <SynchronousCommand wcm:action="add"><Order>3</Order><CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\whatos-post.ps1</CommandLine></SynchronousCommand>
+    <SynchronousCommand wcm:action="add"><Order>3</Order><CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -Command "$p='C:\Windows\Temp\whatos-post.ps1','C:\Windows\Setup\Scripts\whatos-post.ps1' | ? { Test-Path $_ } | select -First 1; if($p){ &amp; $p }"</CommandLine></SynchronousCommand>
    </FirstLogonCommands>
   </component>
  </settings>

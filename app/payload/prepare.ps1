@@ -158,6 +158,9 @@ if ($whatos -and $picks.keep) {
     $KG = @($K.games | ? { $_ })
     $inplace = $KG.Count -and $K.to -eq 'C' -and -not $usb
     if ($inplace) {
+        $bv = $null; try { $bv = [string](Get-BitLockerVolume -MountPoint C: -EA Stop).VolumeStatus } catch {}
+        L "bitlocker C: $bv"
+        if ($bv -and $bv -ne 'FullyDecrypted') { Fail 'C: is encrypted with BitLocker, so the installer cannot keep games on it. Turn BitLocker (device encryption) off in Windows settings, wait until it finishes, then try again. Or move the games to another drive.' }
         $rel = New-Object System.Collections.ArrayList
         $kj.steam = @(@($kj.steam) | ? { $_ })
         foreach ($g in @($KG | ? { $_.store -eq 'steam' })) {
@@ -296,9 +299,11 @@ if ($dl) {
     P 2 0 'Opening the ISO'
     $im = Mount-DiskImage -ImagePath $picks.iso -PassThru
     $src = ($im | Get-Volume).DriveLetter + ':'
-    $img = if (Test-Path "$src\sources\install.wim") { "$W\sources\install.wim" } elseif (Test-Path "$src\sources\install.esd") { "$W\sources\install.esd" } else { $null }
-    if (-not $img) { Dismount-DiskImage -ImagePath $picks.iso | Out-Null; Fail 'This ISO has no Windows image (sources\install.wim or install.esd).' }
-    $files = Get-ChildItem $src -Recurse -File
+    if (-not (Test-Path "$src\sources") -and (Test-Path "$src\x64\sources")) { $src = "$src\x64" }
+    $img = if (Test-Path "$src\sources\install.wim") { "$W\sources\install.wim" } elseif (Test-Path "$src\sources\install.esd") { "$W\sources\install.esd" } elseif (Test-Path "$src\sources\install.swm") { "$W\sources\install.swm" } else { $null }
+    if (-not $img) { Dismount-DiskImage -ImagePath $picks.iso | Out-Null; Fail 'This ISO has no Windows image (sources\install.wim, install.esd or install.swm). It has to be a Windows installer ISO.' }
+    if (-not (Test-Path "$src\sources\boot.wim")) { Fail 'This ISO has no sources\boot.wim, so the PC could not start the installer from it.' }
+    $files = Get-ChildItem "$src\" -Recurse -File -Force
     $total = ($files | Measure-Object Length -Sum).Sum
     $done = 0; $last = -1
     $buf = New-Object byte[] (4MB)
@@ -332,10 +337,11 @@ if ($usb) {
 }
 $imgs = Get-WindowsImage -ImagePath $img
 $ed = $picks.ed
-if (-not $whatos -or -not $ed -or $ed -eq 'auto') { $ed = if ((Get-CimInstance Win32_OperatingSystem).Caption -match 'Pro') { 'pro' } else { 'home' } }
+if (-not $whatos -or -not $ed -or $ed -eq 'auto') { $cap = (Get-CimInstance Win32_OperatingSystem).Caption; $ed = if ($cap -match 'Pro' -or (-not $whatos -and $cap -notmatch 'Home')) { 'pro' } else { 'home' } }
 $want = if ($ed -eq 'pro') { ' Pro(fessional)?$' } else { ' Home$' }
 $pick = $imgs | ? { $_.ImageName -match $want -and $_.ImageName -notmatch ' N$| N |Single|Education' } | select -First 1
 if (-not $pick) { $pick = $imgs | ? { $_.ImageName -match 'Windows' } | select -Last 1 }
+if (-not $pick -and -not $whatos) { $pick = $imgs | select -Last 1 }
 if (-not $pick) { Fail 'No Windows edition found in this ISO.' }
 $info = Get-WindowsImage -ImagePath $img -Index $pick.ImageIndex
 if ($info.Architecture -ne 9) { Fail "This ISO is not 64-bit (x64) Windows ($($info.ImageName))." }
@@ -442,6 +448,7 @@ $ErrorActionPreference = 'Continue'
 $ro = bcdedit /create '{ramdiskoptions}' /d 'WhatOS Installer' 2>&1
 if ($LASTEXITCODE) { bcdedit /set '{ramdiskoptions}' description 'WhatOS Installer' | Out-Null }
 bcdedit /set '{ramdiskoptions}' ramdisksdidevice "partition=$W" | Out-Null
+if (-not (Test-Path "$W\boot\boot.sdi")) { New-Item -ItemType Directory "$W\boot" -Force | Out-Null; Copy-Item "$env:windir\Boot\DVD\EFI\boot.sdi" "$W\boot\boot.sdi" -EA 0; if (-not (Test-Path "$W\boot\boot.sdi")) { Fail 'This ISO has no boot\boot.sdi. C: was not erased.' } }
 bcdedit /set '{ramdiskoptions}' ramdisksdipath \boot\boot.sdi | Out-Null
 $o = bcdedit /create /d 'WhatOS Installer' /application osloader
 $g = [regex]::Match(($o -join ' '), '\{[0-9a-fA-F-]+\}').Value

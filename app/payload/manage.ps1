@@ -131,6 +131,37 @@ switch ($Action) {
     'apply' { $g = $M.groups | ? id -eq $Id; if ($g) { Do-Set $S $g $true 'on' } }
     'revert' { $g = $M.groups | ? id -eq $Id; if ($g) { Do-Set $S $g $false 'off' } }
     'applyset' { foreach ($i in ($Id -split ',')) { $g = $M.groups | ? id -eq $i; if ($g) { Do-Set $S $g $true 'on' } } }
+    'firstrun' {
+        $pub = 'C:\Users\Public\WhatOS'; $td = "$dir\apply.todo"; $al = "$pub\apply.log"
+        New-Item -ItemType Directory $pub -Force | Out-Null
+        if ($env:USERNAME -like 'defaultuser*') { "$(Get-Date) skipped for $env:USERNAME" | Add-Content $al; exit }
+        $prep = -not (Test-Path C:\Windows\WhatOS\whatos-prep.ps1) -or (Test-Path "$pub\prep.done")
+        $try = 1; $only = $null
+        if (Test-Path $td) { $j = Get-Content $td -Raw | ConvertFrom-Json; $try = [int]$j.try + 1; $only = @($j.ids) }
+        "$(Get-Date) run $try as $env:USERNAME, setup screen done $prep" | Add-Content $al
+        $gs = @($M.groups | ? { $_.rec -and $S.off -notcontains $_.id -and ($null -eq $only -or $only -contains $_.id) })
+        foreach ($pass in 1, 2) {
+            foreach ($g in $gs) { $st = GState $g; if ($st -ne 'on' -and $st -ne 'n/a') { "  pass $pass $($g.id) was $st" | Add-Content $al; Do-Set $S $g $true 'setup' } }
+            Save $S
+            Start-Sleep 2
+        }
+        $bad = @(foreach ($g in $gs) {
+            $st = GState $g
+            if ($st -ne 'on' -and $st -ne 'n/a') {
+                $o = @($g.ops | ? { $c = Get-Op $_; $c -ne 'n/a' -and $c -ne (Target $_ $true) } | % { "$($_.r)$($_.s)$($_.ps) $($_.n) is '$(Get-Op $_)'" })
+                "  NOT SET $($g.id): $($o -join '; ')" | Add-Content $al
+                $g.id
+            }
+        })
+        "  $($gs.Count - $bad.Count) of $($gs.Count) recommended are on" | Add-Content $al
+        if (-not $prep) { Remove-Item $td -Force -EA 0 }
+        elseif ($bad.Count -and $try -lt 3) { @{ try = $try; ids = $bad } | ConvertTo-Json | Set-Content $td }
+        else {
+            Remove-Item $td -Force -EA 0
+            Unregister-ScheduledTask -TaskName WhatOSApply -Confirm:$false -EA 0
+            "  finished$(if ($bad.Count) { ', gave up on ' + ($bad -join ', ') })" | Add-Content $al
+        }
+    }
     'undo' {
         $h = @($S.history)[0]
         $g = $M.groups | ? id -eq $h.id

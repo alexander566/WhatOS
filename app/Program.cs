@@ -143,11 +143,7 @@ namespace WhatOS
             if (ci >= 0) { Cleaner.Clean((ci + 1 < args.Length ? args[ci + 1] : "temp,shader").Split(',')); return; }
             if (args.Contains("--apply-recommended"))
             {
-                if (MainForm.Manage("-Action status") is Dictionary<string, object> st && st["groups"] is object[] gs)
-                {
-                    var ids = gs.OfType<Dictionary<string, object>>().Where(g => g["rec"] is bool r && r && (string)g["state"] == "off").Select(g => (string)g["id"]).ToArray();
-                    if (ids.Length > 0) MainForm.Manage("-Action applyset -Id \"" + string.Join(",", ids) + "\"");
-                }
+                MainForm.Manage("-Action firstrun");
                 return;
             }
             if (ApplyPending()) return;
@@ -197,6 +193,10 @@ namespace WhatOS
         Microsoft.Web.WebView2.WinForms.WebView2 web;
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
         Process job;
+        string html;
+        Dictionary<string, object> jobPicks;
+        bool jobRm;
+        readonly List<string> jobLines = new List<string>();
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         struct WINDOWPOS { public IntPtr hwnd, after; public int x, y, cx, cy; public uint flags; }
@@ -263,7 +263,15 @@ namespace WhatOS
             ClientSize = new Size(Math.Min(wa.Width, Math.Max(1180, wa.Width * 4 / 5)), Math.Min(wa.Height, Math.Max(760, wa.Height * 7 / 8)));
             MinimumSize = new Size(860, 560);
             Padding = new Padding(5);
-            Resize += (s, e) => Padding = new Padding(WindowState == FormWindowState.Maximized ? 0 : 5);
+            var ws = FormWindowState.Normal; var nb = Rectangle.Empty;
+            Resize += (s, e) =>
+            {
+                Padding = new Padding(WindowState == FormWindowState.Maximized ? 0 : 5);
+                var from = ws; ws = WindowState;
+                if (ws == FormWindowState.Normal && from != FormWindowState.Normal && nb.Width > 0) { var k = nb; BeginInvoke((Action)(() => { if (WindowState == FormWindowState.Normal) Bounds = k; })); }
+            };
+            ResizeEnd += (s, e) => { if (WindowState == FormWindowState.Normal) nb = Bounds; };
+            Shown += (s, e) => { if (WindowState == FormWindowState.Normal) nb = Bounds; };
             StartPosition = FormStartPosition.CenterScreen;
             var wf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WhatOS", "window.txt");
             try
@@ -326,8 +334,18 @@ namespace WhatOS
             c.Settings.AreDefaultContextMenusEnabled = false;
             c.Settings.IsZoomControlEnabled = false;
             c.Settings.IsStatusBarEnabled = false;
+            c.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            c.ProcessFailed += (s, e) => BeginInvoke((Action)(async () =>
+            {
+                try
+                {
+                    if (e.ProcessFailedKind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.RenderProcessExited) web.CoreWebView2.NavigateToString(html);
+                    else if (e.ProcessFailedKind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.BrowserProcessExited) { Controls.Remove(web); web.Dispose(); await Init(); }
+                }
+                catch { }
+            }));
             c.WebMessageReceived += (s, e) => OnMessage(e.WebMessageAsJson);
-            var html = Program.Text("ui.index.html");
+            html = Program.Text("ui.index.html");
             using (var r = Program.Res("ui.logo.png"))
             using (var m = new MemoryStream())
             {
@@ -342,8 +360,8 @@ namespace WhatOS
         void Send(object o)
         {
             var s = json.Serialize(o);
-            if (InvokeRequired) BeginInvoke((Action)(() => web.CoreWebView2.PostWebMessageAsJson(s)));
-            else web.CoreWebView2.PostWebMessageAsJson(s);
+            Action a = () => { try { web.CoreWebView2.PostWebMessageAsJson(s); } catch { } };
+            if (InvokeRequired) BeginInvoke(a); else a();
         }
 
         void OnMessage(string raw)
@@ -357,6 +375,8 @@ namespace WhatOS
                     case "freevss": Task.Run(() => { try { Ps("vssadmin delete shadows /for=C: /all /quiet | Out-Null"); Send(new { type = "info", info = Info() }); } catch (Exception ex) { Send(new { type = "error", msg = "Could not delete restore points: " + ex.Message }); } }); break;
                     case "info": Task.Run(() => { try { var lp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WhatOS", "last.json"); if (File.Exists(lp)) Send(new { type = "last", picks = json.DeserializeObject(File.ReadAllText(lp)) }); Send(new { type = "info", info = Info() }); } catch (Exception ex) { Send(new { type = "error", msg = "Could not read this PC: " + ex.Message }); } }); break;
                     case "browseIso": BrowseIso(); break;
+                    case "hello": SendJob(); break;
+                    case "jobclear": if (job == null || job.HasExited) jobPicks = null; break;
                     case "prepare": Prepare(m["picks"] as Dictionary<string, object>); break;
                     case "restart": RunPs("finish.ps1", "-Action restart", false); break;
                     case "cancel": RunPs("finish.ps1", "-Action cancel", true); break;
@@ -429,7 +449,7 @@ Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Comman
             }
             catch (Exception ex)
             {
-                Send(new { type = "error", msg = ex.Message });
+                Send(new { type = "error", cmd, msg = ex.Message });
             }
         }
 
@@ -1016,8 +1036,30 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
             }
         }
 
+        void SendJob()
+        {
+            if (jobPicks == null) return;
+            string[] l;
+            lock (jobLines) l = jobLines.ToArray();
+            Send(new { type = "job", picks = jobPicks, rm = jobRm, lines = l });
+        }
+
+        void JobLine(string s)
+        {
+            lock (jobLines)
+            {
+                var f = s.Split('|');
+                if (f[0] == "step" && f.Length > 1) jobLines.RemoveAll(x => x.StartsWith("step|" + f[1] + "|"));
+                jobLines.Add(s);
+            }
+        }
+
         void Prepare(Dictionary<string, object> picks)
         {
+            if (job != null && !job.HasExited) { SendJob(); return; }
+            lock (jobLines) jobLines.Clear();
+            jobPicks = picks;
+            jobRm = false;
             var pay = Path.Combine(Program.Work, "payload");
             Directory.CreateDirectory(pay);
             foreach (var n in Assembly.GetExecutingAssembly().GetManifestResourceNames().Where(n => n.StartsWith("payload.")))
@@ -1043,6 +1085,7 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
             var path = Path.Combine(pay, script);
             Program.Extract("payload." + script, path);
             var log = Path.Combine(Program.Work, "prepare.log");
+            if (stream && script == "finish.ps1") { jobRm = true; lock (jobLines) jobLines.Clear(); }
             job = new Process
             {
                 StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + path + "\" " + args)
@@ -1060,10 +1103,17 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
                 if (e.Data == null) return;
                 File.AppendAllText(log, e.Data + "\r\n");
                 if (!stream) return;
-                if (e.Data.StartsWith("@")) Send(new { type = "ps", line = e.Data.Substring(1) });
+                if (e.Data.StartsWith("@")) { JobLine(e.Data.Substring(1)); Send(new { type = "ps", line = e.Data.Substring(1) }); }
             };
             job.ErrorDataReceived += (s, e) => { if (e.Data != null) File.AppendAllText(log, "ERR " + e.Data + "\r\n"); };
-            job.Exited += (s, e) => Send(new { type = "exit", script, code = job.ExitCode });
+            var me = job;
+            job.Exited += (s, e) =>
+            {
+                me.WaitForExit();
+                bool err; lock (jobLines) err = jobLines.Any(x => x.StartsWith("error|"));
+                if (stream && me.ExitCode != 0 && !err) JobLine("error|Something went wrong. Log: %TEMP%\\WhatOS\\prepare.log");
+                Send(new { type = "exit", script, code = me.ExitCode });
+            };
             job.Start();
             job.BeginOutputReadLine();
             job.BeginErrorReadLine();

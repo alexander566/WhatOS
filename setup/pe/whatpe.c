@@ -604,7 +604,7 @@ static DWORD WINAPI worker(LPVOID a)
         plog(L"installer %lc: disk %d part %d efi %d index %d fw %ls\r\n", g_H, g_disk, g_part, g_efi, g_index, g_fw);
         FILE *f = _wfopen(L"X:\\f.txt", L"w");
         if (!f) return fail(0);
-        const char *fmt = g_inplace ? "" : "format quick fs=ntfs label=Windows\n";
+        const char *fmt = g_inplace ? "" : "format quick fs=ntfs label=Windows override\n";
         if (g_bios && g_efi == g_part) {
             fprintf(f, "select disk %d\nselect partition %d\n%sactive\nassign letter=T noerr\n", g_disk, g_part, fmt);
             g_sl = L'T';
@@ -627,7 +627,12 @@ static DWORD WINAPI worker(LPVOID a)
     wchar_t img[64];
     swprintf(img, 64, L"%lc:\\sources\\install.wim", g_H);
     if (GetFileAttributesW(img) == INVALID_FILE_ATTRIBUTES) swprintf(img, 64, L"%lc:\\sources\\install.esd", g_H);
-    swprintf(c, 1024, L"dism /Apply-Image /ImageFile:%ls /Index:%d /ApplyDir:T:\\", img, g_index);
+    wchar_t swm[64] = L"";
+    if (GetFileAttributesW(img) == INVALID_FILE_ATTRIBUTES) {
+        swprintf(img, 64, L"%lc:\\sources\\install.swm", g_H);
+        swprintf(swm, 64, L" /SWMFile:%lc:\\sources\\install*.swm", g_H);
+    }
+    swprintf(c, 1024, L"dism /Apply-Image /ImageFile:%ls%ls /Index:%d /ApplyDir:T:\\", img, swm, g_index);
     if (run(c, 1)) return fail(1);
     set_progress(2, 0);
     swprintf(c, 1024, L"%lc:\\whatos\\drivers\\uuid.txt", g_H);
@@ -659,13 +664,28 @@ static DWORD WINAPI worker(LPVOID a)
         set_progress(2, 0.1);
         swprintf(c, 1024, L"cmd /c call %lc:\\whatos\\offline.cmd T %lc", g_H, g_H);
         run(c, 2);
+    } else {
+        const wchar_t *oem[2][2] = { { L"$$", L"T:\\Windows" }, { L"$1", L"T:" } };
+        for (int i = 0; i < 2; i++) {
+            swprintf(c, 1024, L"%lc:\\sources\\$OEM$\\%ls", g_H, oem[i][0]);
+            if (GetFileAttributesW(c) == INVALID_FILE_ATTRIBUTES) continue;
+            swprintf(c, 1024, L"cmd /c xcopy /e /i /y /q /h /k %lc:\\sources\\$OEM$\\%ls %ls\\", g_H, oem[i][0], oem[i][1]);
+            if (run(c, 2)) plog(L"$OEM$ copy had errors, continuing\r\n");
+        }
+        swprintf(c, 1024, L"%lc:\\autounattend.xml", g_H);
+        if (GetFileAttributesW(c) != INVALID_FILE_ATTRIBUTES) {
+            CreateDirectoryW(L"T:\\Windows\\Panther", NULL);
+            plog(L"autounattend.xml from the ISO: %ls\r\n", CopyFileW(c, L"T:\\Windows\\Panther\\unattend.xml", FALSE) ? L"copied" : L"copy failed");
+        }
     }
     CreateDirectoryW(L"T:\\Windows\\Setup", NULL);
     CreateDirectoryW(L"T:\\Windows\\Setup\\Scripts", NULL);
+    int own = MoveFileExW(L"T:\\Windows\\Setup\\Scripts\\SetupComplete.cmd", L"T:\\Windows\\Setup\\Scripts\\SetupComplete-iso.cmd", MOVEFILE_REPLACE_EXISTING);
     swprintf(c, 1024, L"%lc:\\whatos\\post.ps1", g_H);
     if (!CopyFileW(c, L"T:\\Windows\\Setup\\Scripts\\whatos-post.ps1", FALSE)) { tail_add("copy post.ps1 failed", 20); wcscpy(g_errcmd, c); return fail(2); }
     FILE *sc = _wfopen(L"T:\\Windows\\Setup\\Scripts\\SetupComplete.cmd", L"a");
     if (!sc) { tail_add("write SetupComplete.cmd failed", 30); return fail(2); }
+    if (own) fprintf(sc, "cmd /c \"%%WINDIR%%\\Setup\\Scripts\\SetupComplete-iso.cmd\"");
     fprintf(sc, "\npowershell -NoProfile -ExecutionPolicy Bypass -File %%WINDIR%%\\Setup\\Scripts\\whatos-post.ps1\n");
     fflush(sc);
     _commit(_fileno(sc));

@@ -189,11 +189,11 @@ static int write_plan(const wchar_t *path)
         if (!tgt && !dels) continue;
         fprintf(f, "select disk %d\n", k->num);
         if (tgt && g_ttype == 2 && g_bios) {
-            fprintf(f, "clean\nconvert mbr\ncreate partition primary size=100\nformat quick fs=ntfs label=System\nactive\nassign letter=S noerr\ncreate partition primary\nformat quick fs=ntfs label=Windows\nassign letter=T noerr\n");
+            fprintf(f, "clean\nconvert mbr\ncreate partition primary size=100\nformat quick fs=ntfs label=System override\nactive\nassign letter=S noerr\ncreate partition primary\nformat quick fs=ntfs label=Windows override\nassign letter=T noerr\n");
             continue;
         }
         if (tgt && g_ttype == 2) {
-            fprintf(f, "clean\nconvert gpt\ncreate partition efi size=300\nformat quick fs=fat32 label=System\nassign letter=S noerr\ncreate partition msr size=16\ncreate partition primary\nformat quick fs=ntfs label=Windows\nassign letter=T noerr\n");
+            fprintf(f, "clean\nconvert gpt\ncreate partition efi size=300\nformat quick fs=fat32 label=System override\nassign letter=S noerr\ncreate partition msr size=16\ncreate partition primary\nformat quick fs=ntfs label=Windows override\nassign letter=T noerr\n");
             continue;
         }
         ULONGLONG off = 0, len = 0;
@@ -208,18 +208,18 @@ static int write_plan(const wchar_t *path)
         if (!tgt) continue;
         ULONGLONG st = (off + 1048575) / 1048576 * 1048576, mb = (off + len - st) / 1048576;
         if (g_bios) {
-            fprintf(f, "create partition primary offset=%llu size=%llu\nformat quick fs=ntfs label=Windows\nactive\nassign letter=T noerr\n", st / 1024, mb - 1);
+            fprintf(f, "create partition primary offset=%llu size=%llu\nformat quick fs=ntfs label=Windows override\nactive\nassign letter=T noerr\n", st / 1024, mb - 1);
             g_sl = L'T';
             continue;
         }
         if (!k->efi) {
-            fprintf(f, "create partition efi size=300 offset=%llu\nformat quick fs=fat32 label=System\nassign letter=S noerr\n", st / 1024);
+            fprintf(f, "create partition efi size=300 offset=%llu\nformat quick fs=fat32 label=System override\nassign letter=S noerr\n", st / 1024);
             st += 300ULL * 1048576;
             fprintf(f, "create partition msr size=16 offset=%llu\n", st / 1024);
             st += 16ULL * 1048576;
             mb -= 316;
         }
-        fprintf(f, "create partition primary offset=%llu size=%llu\nformat quick fs=ntfs label=Windows\nassign letter=T noerr\n", st / 1024, mb - 1);
+        fprintf(f, "create partition primary offset=%llu size=%llu\nformat quick fs=ntfs label=Windows override\nassign letter=T noerr\n", st / 1024, mb - 1);
     }
     fclose(f);
     return 1;

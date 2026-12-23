@@ -7,8 +7,13 @@ if(Test-Path 'C:\Program Files\WhatOS\WhatOS.exe'){
  Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action $a -Trigger $tr -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users') -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null
  "update check task $([bool](Get-ScheduledTask -TaskName WhatOSUpdateCheck -EA 0))" | Add-Content C:\whatos-post.txt
  $sh=(New-Object -ComObject WScript.Shell).CreateShortcut("$env:PUBLIC\Desktop\WhatOS.lnk"); $sh.TargetPath='C:\Program Files\WhatOS\WhatOS.exe'; $sh.Save()
- New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' -Force | Out-Null
- Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' WhatOSRecommended '"C:\Program Files\WhatOS\WhatOS.exe" --apply-recommended'
+ New-Item -ItemType Directory C:\Users\Public\WhatOS -Force | Out-Null
+ icacls C:\Users\Public\WhatOS /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+ if(-not (Get-ScheduledTask -TaskName WhatOSApply -EA 0) -and -not ((Get-Content C:\Users\Public\WhatOS\apply.log -EA 0) -match '^  finished')){
+  $tl=New-ScheduledTaskTrigger -AtLogOn; $tl.Delay='PT20S'
+  Register-ScheduledTask -TaskName WhatOSApply -Action (New-ScheduledTaskAction -Execute 'C:\Program Files\WhatOS\WhatOS.exe' -Argument '--apply-recommended') -Trigger $tl -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Administrators' -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable) -Force | Out-Null
+ }
+ "apply task $([bool](Get-ScheduledTask -TaskName WhatOSApply -EA 0))" | Add-Content C:\whatos-post.txt
  $e='C:\Program Files\WhatOS\WhatOSGame.exe'
  if(Test-Path $e){
   Register-ScheduledTask WhatOSGameMode -Action (New-ScheduledTaskAction -Execute $e) -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4) -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Administrators' -RunLevel Highest) -Force | Out-Null
@@ -69,4 +74,8 @@ if ((Test-Path C:\Windows\WhatOS\ssh\OpenSSH-Win64.zip) -and -not (Get-Service s
     Set-Service sshd -StartupType Automatic
     Restart-Service sshd -EA 0
     "sshd $((Get-Service sshd -EA 0).Status)" | Add-Content C:\whatos-post.txt
+}
+$u = (Get-CimInstance Win32_ComputerSystem).UserName
+if ($u -and $u -notlike '*defaultuser*') {
+    foreach ($n in 'WhatOSUpdate', 'WhatOSApps', 'WhatOSApply') { if ((Get-ScheduledTask -TaskName $n -EA 0).State -eq 'Ready') { Start-ScheduledTask -TaskName $n; "started $n for $u" | Add-Content C:\whatos-post.txt } }
 }
