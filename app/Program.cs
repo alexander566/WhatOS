@@ -100,11 +100,21 @@ namespace WhatOS
             {
                 try
                 {
-                    foreach (var n in new[] { "WhatOSRam.exe", "WhatOSLink.exe" }) Extract("payload." + n, Path.Combine(InstDir, n));
+                    foreach (var n in new[] { "WhatOSRam.exe", "WhatOSLink.exe", "update-check.ps1", "logo.png" }) try { Extract("payload." + n, Path.Combine(InstDir, n)); } catch (IOException) { }
+                    if (File.Exists(Path.Combine(InstDir, "WhatOSGame.exe"))) MainForm.GameRefresh();
                     MainForm.Ps(@"
 if(-not (Get-ScheduledTask WhatOSClearRAM -EA 0)){
 Register-ScheduledTask -TaskName WhatOSClearRAM -Action (New-ScheduledTaskAction -Execute 'C:\Program Files\WhatOS\WhatOSRam.exe') -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Administrators' -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)) -Force | Out-Null
-$ts=New-Object -ComObject Schedule.Service; $ts.Connect(); $ts.GetFolder('\').GetTask('WhatOSClearRAM').SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;AU)',0) }");
+$ts=New-Object -ComObject Schedule.Service; $ts.Connect(); $ts.GetFolder('\').GetTask('WhatOSClearRAM').SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;AU)',0) }
+$c='HKLM:\SOFTWARE\Classes'
+New-Item ""$c\whatos\shell\open\command"", ""$c\AppUserModelId\WhatOS"" -Force -EA 0 | Out-Null
+Set-ItemProperty ""$c\whatos"" '(default)' 'URL:WhatOS'; Set-ItemProperty ""$c\whatos"" 'URL Protocol' ''
+Set-ItemProperty ""$c\whatos\shell\open\command"" '(default)' '""C:\Program Files\WhatOS\WhatOSLink.exe"" ""%1""'
+Set-ItemProperty ""$c\AppUserModelId\WhatOS"" DisplayName 'WhatOS'; Set-ItemProperty ""$c\AppUserModelId\WhatOS"" IconUri 'C:\Program Files\WhatOS\logo.png'
+$arg='--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""C:\Program Files\WhatOS\update-check.ps1""'
+if(-not (Test-Path C:\ProgramData\WhatOS\noupdatecheck) -and (Get-ScheduledTask WhatOSUpdateCheck -EA 0).Actions.Arguments -ne $arg){
+$tr=@((New-ScheduledTaskTrigger -Daily -At 12:00), (New-ScheduledTaskTrigger -AtLogOn)); $tr[1].Delay='PT10M'
+Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument $arg) -Trigger $tr -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users') -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null }");
                 }
                 catch (Exception ex) { try { File.AppendAllText(Path.Combine(Work, "manage.log"), DateTime.Now + " helpers: " + ex.Message + "\r\n"); } catch { } }
             });
@@ -181,6 +191,7 @@ $ts=New-Object -ComObject Schedule.Service; $ts.Connect(); $ts.GetFolder('\').Ge
                 string url = null;
                 foreach (Dictionary<string, object> x in (object[])d["assets"]) if ((string)x["name"] == "WhatOS.exe") url = (string)x["browser_download_url"];
                 if (url == null) return null;
+                try { if (File.Exists(exe + ".new") && new Version(FileVersionInfo.GetVersionInfo(exe + ".new").FileVersion) >= new Version(latest.Major, latest.Minor, latest.Build, 0)) return tag; } catch { }
                 using (var w = new System.Net.WebClient()) { w.Headers.Add("User-Agent", "WhatOS"); w.DownloadFile(url, exe + ".part"); }
                 if (new FileInfo(exe + ".part").Length < 500000) { File.Delete(exe + ".part"); return null; }
                 try { File.Delete(exe + ".new"); } catch { }
@@ -489,7 +500,14 @@ $ts=New-Object -ComObject Schedule.Service; $ts.Connect(); $ts.GetFolder('\').Ge
                         try { var prev = File.Exists(vf) ? File.ReadAllText(vf).Trim() : null; Directory.CreateDirectory(Path.GetDirectoryName(vf)); File.WriteAllText(vf, Program.VerText); if (prev != null && prev != Program.VerText) Send(new { type = "selfupd", updated = Program.VerText }); } catch { }
                         var t = Program.FetchUpdate(); if (t != null) Send(new { type = "selfupd", ready = t });
                     }); break;
-                    case "selfrestart": if (job != null && !job.HasExited) { Send(new { type = "error", cmd = "selfrestart", msg = "Wait until the installer is ready, then update." }); break; } if (Program.ApplyPending()) Close(); break;
+                    case "selfrestart": if (job != null && !job.HasExited) { Send(new { type = "error", cmd = "selfrestart", msg = "Wait until the installer is ready, then update." }); break; } {
+                        var uf = Path.Combine(Program.Work, "update.now");
+                        var all = m.ContainsKey("all");
+                        if (all) File.WriteAllText(uf, "1");
+                        if (Program.ApplyPending()) Close();
+                        else { try { File.Delete(uf); } catch { } Send(new { type = "error", cmd = "selfrestart", msg = "The new version is not ready. Close WhatOS and open it again." }); }
+                        break;
+                    }
                     case "gm": { var act = m["act"] as string; var gc = m.ContainsKey("cfg") ? m["cfg"] : null; if (act == "add") { AddGame(); break; } Task.Run(() => { try { Gm(act, gc); } catch (Exception ex) { Send(new { type = "gm", err = ex.Message }); } }); break; }
                     case "fav":
                         {
@@ -528,7 +546,7 @@ $ts=New-Object -ComObject Schedule.Service; $ts.Connect(); $ts.GetFolder('\').Ge
                     case "health": Task.Run(() => SendCached("health", Health)); break;
                     case "clearram": Task.Run(() => { try { var r = @"C:\Program Files\WhatOS\WhatOSRam.exe"; if (!File.Exists(r)) { r = Path.Combine(Program.Work, "WhatOSRam.exe"); Program.Extract("payload.WhatOSRam.exe", r); } if (File.Exists(r)) Process.Start(r)?.WaitForExit(15000); Send(new { type = "stats", data = Stats() }); } catch { } }); break;
                     case "manage": { var a = m["action"] as string; var id = m.ContainsKey("id") ? m["id"] as string : ""; if (a == "status") { Task.Run(() => SendCached("manage", () => Manage("-Action status"))); break; } Task.Run(() => { if (!System.Text.RegularExpressions.Regex.IsMatch(a + id, "^[a-z0-9,:]*$")) return; var nm = m.ContainsKey("name") ? System.Text.RegularExpressions.Regex.Replace(m["name"] as string ?? "", @"[^\w .()\-]", "_") : ""; var o = Manage("-Action " + a + " -Id \"" + id + "\"" + (nm != "" ? " -Name \"" + nm + "\"" : "")); Send(o != null ? (object)new { type = "manage", data = o } : new { type = "manage", err = "WhatOS could not change this setting." }); }); break; }
-                    case "updcheck": Task.Run(() => { try { var rf = Path.Combine(Program.Work, "remote.json"); using (var w = new System.Net.WebClient()) { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; w.DownloadFile(ManifestUrl, rf); } var o = Manage("-Action diff -Manifest \"" + rf + "\""); Send(new { type = "diff", data = o }); } catch (Exception ex) { Send(new { type = "diff", err = "Could not check for updates: " + ex.Message }); } }); break;
+                    case "updcheck": Task.Run(() => { try { var rf = Path.Combine(Program.Work, "remote.json"); using (var w = new System.Net.WebClient()) { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; w.DownloadFile(ManifestUrl, rf); } var o = Manage("-Action diff -Manifest \"" + rf + "\""); var uf = Path.Combine(Program.Work, "update.now"); var auto = File.Exists(uf) && DateTime.Now - File.GetLastWriteTime(uf) < TimeSpan.FromMinutes(10); try { File.Delete(uf); } catch { } Send(new { type = "diff", data = o, auto }); } catch (Exception ex) { Send(new { type = "diff", err = "Could not check for updates: " + ex.Message }); } }); break;
                     case "updapply": Task.Run(() => { var o = Manage("-Action update -Manifest \"" + Path.Combine(Program.Work, "remote.json") + "\""); Send(new { type = "updated", data = o }); }); break;
                     case "uninstall": Task.Run(() => { Manage("-Action restore"); Ps(@"
 Unregister-ScheduledTask -TaskName WhatOSUpdateCheck, WhatOSClean, WhatOSApply -Confirm:$false -EA 0
@@ -596,6 +614,19 @@ Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Comman
         static string GmFile(string n) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WhatOS", n);
         object GmRead(string n) { try { var f = GmFile(n); return File.Exists(f) ? json.DeserializeObject(File.ReadAllText(f)) : null; } catch { return null; } }
         static void GmSignal(string e) { try { using (var h = System.Threading.EventWaitHandle.OpenExisting(@"Global\WhatOSGame" + e)) h.Set(); } catch { } }
+
+        internal static void GameRefresh()
+        {
+            var src = Path.Combine(Program.Work, "WhatOSGame.exe");
+            Program.Extract("payload.WhatOSGame.exe", src);
+            if (File.ReadAllBytes(src).SequenceEqual(File.ReadAllBytes(GmExe))) return;
+            try { var st = File.ReadAllText(GmFile("gm-state.json")); if (System.Text.RegularExpressions.Regex.IsMatch(st, "\"on\"\\s*:\\s*true")) return; } catch { }
+            Ps(@"
+Get-Process WhatOSGame -EA 0 | Stop-Process -Force; Start-Sleep -Milliseconds 500
+Copy-Item '" + src + @"' '" + GmExe + @"' -Force
+Start-ScheduledTask WhatOSGameMode -EA 0
+");
+        }
 
         void Gm(string act, object cfg)
         {

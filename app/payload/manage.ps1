@@ -7,7 +7,7 @@ $sf = "$dir\state.json"
 $b = Join-Path $PSScriptRoot 'tweaks.json'; $i = "$dir\tweaks.json"
 if ($Manifest -and (Test-Path $b) -and [int](Get-Content $b -Raw | ConvertFrom-Json).version -gt [int](Get-Content $Manifest -Raw | ConvertFrom-Json).version) { $Manifest = $b }
 $mf = if ($Manifest) { $Manifest } else {
-    if ((Test-Path $i) -and (-not (Test-Path $b) -or [int](Get-Content $i -Raw | ConvertFrom-Json).version -ge [int](Get-Content $b -Raw | ConvertFrom-Json).version)) { $i } else { $b }
+    if ((Test-Path $i) -and (-not (Test-Path $b) -or [int](Get-Content $i -Raw | ConvertFrom-Json).version -gt [int](Get-Content $b -Raw | ConvertFrom-Json).version)) { $i } else { $b }
 }
 $M = Get-Content $mf -Raw | ConvertFrom-Json
 $hpScheme = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
@@ -64,6 +64,7 @@ function Get-Op($o) {
         'deskmenu' { if (-not (Test-Path $app)) { 'n/a' } elseif (Test-Path $deskMenu) { 'on' } else { 'off' } }
         'memcomp' { if ((Get-MMAgent).MemoryCompression) { 'off' } else { 'on' } }
         'nagle' { $k = NicKeys; if (-not $k) { 'n/a' } elseif (@($k | ? { (Get-ItemProperty $_.PSPath -EA 0).TcpAckFrequency -ne 1 }).Count -eq 0) { 'on' } else { 'off' } }
+        default { 'n/a' }
     }
 }
 function Target($o, $on) {
@@ -140,7 +141,7 @@ function Log($s, $a, $g, $before) { $s.history = @([pscustomobject]@{ t = (Get-D
 function Do-Set($s, $g, $on, $why) {
     $before = Snap $g
     foreach ($o in $g.ops) { Set-Op $o $on }
-    if ($on) { $s.applied = @(@($s.applied) + $g.id | select -Unique); $s.off = @($s.off | ? { $_ -ne $g.id }) } else { $s.applied = @($s.applied | ? { $_ -ne $g.id }); if ($why -in 'off', 'setup', 'file') { $s.off = @(@($s.off) + $g.id | select -Unique) } }
+    if ($on) { $s.applied = @(@($s.applied) + $g.id | select -Unique); $s.off = @($s.off | ? { $_ -ne $g.id }) } else { $s.applied = @($s.applied | ? { $_ -ne $g.id }); if ($why -in 'off', 'setup', 'file', 'restore') { $s.off = @(@($s.off) + $g.id | select -Unique) } }
     Log $s $why $g $before
 }
 function Status($s) {
@@ -150,7 +151,7 @@ function Status($s) {
         if ($mine -and $st -ne 'on' -and $st -ne 'n/a') { $st = 'yours' }
         [pscustomobject]@{ id = $g.id; name = $g.name; desc = $g.desc; cat = $g.cat; page = $g.page; level = $g.level; rec = [bool]$g.rec; expert = [bool]$g.expert; state = $st }
     }
-    [pscustomobject]@{ version = $s.version; manifest = $M.version; groups = @($list); history = @($s.history | select -First 30 | select t, a, id, name); result = (Read-Result) }
+    [pscustomobject]@{ version = $s.version; manifest = $M.version; groups = @($list); failed = @($s.failed | ? { $_ }); history = @($s.history | select -First 30 | select t, a, id, name); result = (Read-Result) }
 }
 
 function Parse-Set($txt) {
@@ -186,15 +187,27 @@ function Write-Result($T, $bad, $src, $nm, $done) {
     [pscustomobject]@{ t = (Get-Date).ToString('yyyy-MM-dd HH:mm'); source = $src; name = [string]$nm; done = [bool]$done; on = @($T.GetEnumerator() | ? { $_.Value } | % { $_.Key }); off = @($T.GetEnumerator() | ? { -not $_.Value } | % { $_.Key }); bad = @($bad) } | ConvertTo-Json -Depth 5 | Set-Content $rf -Encoding UTF8
 }
 
+$knownPs = 'power', 'dyntick', 'hiber', 'reserved', 'classic', 'clearram', 'deskmenu', 'memcomp', 'nagle'
 function Changes($s) {
     $of = if (Test-Path $i) { $i } elseif (Test-Path $b) { $b }
-    $old = @{}; if ($of) { (Get-Content $of -Raw | ConvertFrom-Json).groups | % { $old[$_.id] = ($_.ops | ConvertTo-Json -Compress -Depth 4) } }
+    $old = @{}; if ($of) { (Get-Content $of -Raw | ConvertFrom-Json).groups | % { $old[$_.id] = @($_.ops) } }
     foreach ($g in $M.groups) {
         if ($g.expert -or $s.off -contains $g.id) { continue }
-        $new = -not $old.ContainsKey($g.id)
-        if ($new) { if (-not $g.rec -or (GState $g) -in 'on', 'n/a') { continue } }
-        elseif ($s.applied -notcontains $g.id -or $old[$g.id] -eq ($g.ops | ConvertTo-Json -Compress -Depth 4)) { continue }
-        [pscustomobject]@{ id = $g.id; name = $g.name; desc = $g.desc; new = $new }
+        $mine = $s.applied -contains $g.id; $had = $old.ContainsKey($g.id)
+        $h = @($s.history | ? id -eq $g.id)[0]
+        $dud = $mine -and $h -and $h.a -eq 'update' -and @($g.ops | ? { $_.ps }).Count -and @(@($h.before) | ? { $null -ne $_ -and $_ -ne 'n/a' }).Count -eq 0
+        $ops = @($g.ops)
+        if ($mine -and -not $dud) {
+            if (-not $had) { continue }
+            $was = @($old[$g.id] | % { $_ | ConvertTo-Json -Compress -Depth 4 })
+            $ops = @($g.ops | ? { $was -notcontains ($_ | ConvertTo-Json -Compress -Depth 4) })
+        } else {
+            if (-not $g.rec -or ($had -and -not $dud -and -not (Test-Path C:\Windows\WhatOS))) { continue }
+            $st = GState $g
+            if ($st -in 'on', 'n/a' -or ($had -and $st -eq 'mixed' -and @($g.ops | ? { $_.s }).Count)) { continue }
+        }
+        $ops = @($ops | ? { $c = Get-Op $_; $c -ne 'n/a' -and $c -ne (Target $_ $true) })
+        if ($ops.Count) { [pscustomobject]@{ id = $g.id; name = $g.name; desc = $g.desc; new = -not $mine; ops = $ops } }
     }
 }
 $S = Load
@@ -256,25 +269,35 @@ switch ($Action) {
                 elseif ($o.r) { $p = RegPath $o.r; if ($null -eq $b) { Remove-ItemProperty $p $o.n -EA 0 } else { $t = if ($o.t) { $o.t } else { 'DWord' }; $v = if ($t -eq 'DWord') { $x = [long]$b; if ($x -gt 2147483647) { $x -= 4294967296 }; [int]$x } else { $b }; New-ItemProperty $p $o.n -PropertyType $t -Value $v -Force | Out-Null } }
                 elseif ($o.s) { Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($o.s)" Start ([int]$b) -EA 0 }
             }
-            if ($h.a -eq 'on') { $S.applied = @($S.applied | ? { $_ -ne $g.id }) } elseif ($h.a -eq 'off') { $S.applied = @(@($S.applied) + $g.id | select -Unique) }
-            elseif ($h.a -in 'setup', 'file') { $x = GState $g; $S.applied = @($S.applied | ? { $_ -ne $g.id }); $S.off = @($S.off | ? { $_ -ne $g.id }); if ($x -eq 'on') { $S.applied += $g.id } elseif ($x -eq 'off') { $S.off += $g.id } }
+            $x = GState $g; $S.applied = @($S.applied | ? { $_ -ne $g.id }); $S.off = @($S.off | ? { $_ -ne $g.id })
+            if ($x -eq 'on') { $S.applied += $g.id } else { $S.off += $g.id }
             $S.history = @($S.history | select -Skip 1)
         }
     }
     'update' {
-        $ids = @(Changes $S | % id)
-        foreach ($g in $M.groups) { if ($ids -contains $g.id -and (GState $g) -notin 'on', 'n/a') { Do-Set $S $g $true 'update' } }
+        $ch = @(Changes $S); $S | Add-Member failed @() -Force
+        foreach ($c in $ch) {
+            $g = $M.groups | ? id -eq $c.id; $before = Snap $g
+            foreach ($pass in 1, 2) { foreach ($o in $c.ops) { if ((Get-Op $o) -ne (Target $o $true)) { Set-Op $o $true } } }
+            if (@($c.ops | ? { (Get-Op $_) -ne (Target $_ $true) }).Count) { $S.failed += $g.name }
+            else { $S.applied = @(@($S.applied) + $g.id | select -Unique) }
+            Log $S 'update' $g $before
+        }
         $S.version = $M.version
-        if ($Manifest) { Copy-Item $Manifest "$dir\tweaks.json" -Force }
+        if ($Manifest) {
+            $keep = @($M.groups | ? { -not @($_.ops | ? { $_.ps -and $knownPs -notcontains $_.ps }).Count })
+            [pscustomobject]@{ version = $M.version; groups = $keep } | ConvertTo-Json -Depth 8 | Set-Content "$dir\tweaks.json" -Encoding UTF8
+        }
     }
     'diff' {
         $ch = @(Changes $S)
-        [pscustomobject]@{ version = $M.version; current = $S.version; changes = $ch } | ConvertTo-Json -Depth 4 -Compress
+        [pscustomobject]@{ version = $M.version; current = $S.version; changes = @($ch | select id, name, desc, new) } | ConvertTo-Json -Depth 4 -Compress
         exit
     }
     'restore' {
         foreach ($g in $M.groups) { if ((GState $g) -ne 'off') { Do-Set $S $g $false 'restore' } }
         Remove-Item $rf -Force -EA 0
+        Set-Content "$dir\noupdatecheck" 1
         Unregister-ScheduledTask -TaskName WhatOSUpdateCheck, WhatOSClean -Confirm:$false -EA 0
     }
 }
