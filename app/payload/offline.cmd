@@ -21,6 +21,7 @@ if "%XBOX%"=="0" for %%V in (XblAuthManager XblGameSave XboxNetApiSvc) do call :
 if "%DEF%"=="0" for %%V in (WinDefend WdBoot WdFilter WdNisDrv WdNisSvc Sense SecurityHealthService wscsvc MDCoreSvc webthreatdefsvc webthreatdefusersvc) do call :svc %%V 4
 echo services off !N!
 reg add HKLM\OSYS\ControlSet001\Control /v SvcHostSplitThresholdInKB /t REG_DWORD /d 4294967295 /f >nul
+reg add HKLM\OSYS\ControlSet001\Control\BitLocker /v PreventDeviceEncryption /t REG_DWORD /d 1 /f >nul
 reg add HKLM\OSYS\ControlSet001\Control\Power\PowerThrottling /v PowerThrottlingOff /t REG_DWORD /d 1 /f >nul
 if "%MITIG%"=="0" reg add "HKLM\OSYS\ControlSet001\Control\Session Manager\Memory Management" /v FeatureSettingsOverride /t REG_DWORD /d 3 /f >nul
 if "%MITIG%"=="0" reg add "HKLM\OSYS\ControlSet001\Control\Session Manager\Memory Management" /v FeatureSettingsOverrideMask /t REG_DWORD /d 3 /f >nul
@@ -172,6 +173,8 @@ reg add "HKLM\DU\Control Panel\Accessibility\ToggleKeys" /v Flags /t REG_SZ /d 5
 reg add HKLM\DU\Software\Microsoft\DirectX\UserGpuPreferences /v DirectXUserGlobalSettings /t REG_SZ /d "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;AutoHDREnable=0;" /f >nul
 reg add %C%\Themes\Personalize /v AppsUseLightTheme /t REG_DWORD /d 0 /f >nul
 reg add %C%\Themes\Personalize /v SystemUsesLightTheme /t REG_DWORD /d 0 /f >nul
+reg add %C%\Themes\Personalize /v EnableTransparency /t REG_DWORD /d 0 /f >nul
+reg add "HKLM\DU\Control Panel\Desktop" /v JPEGImportQuality /t REG_DWORD /d 100 /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v WallPaper /t REG_SZ /d C:\Windows\Web\Wallpaper\WhatOS\whatos.jpg /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul
 reg add "HKLM\DU\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d 10 /f >nul

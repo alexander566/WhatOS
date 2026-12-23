@@ -1,5 +1,5 @@
 {
- "version": 7,
+ "version": 8,
  "groups": [
   {
    "id": "services",
@@ -1426,13 +1426,13 @@
    ],
    "page": "tweaks",
    "level": "Safe",
-   "rec": false,
-   "expert": true
+   "rec": true,
+   "expert": false
   },
   {
    "id": "animations",
    "name": "Window animations off",
-   "desc": "Windows open and minimize instantly.",
+   "desc": "Windows open and minimize instantly, menus do not fade.",
    "cat": "Interface",
    "ops": [
     {
@@ -1447,12 +1447,15 @@
      "n": "TaskbarAnimations",
      "v": 0,
      "d": 1
+    },
+    {
+     "ps": "anim"
     }
    ],
    "page": "tweaks",
    "level": "Safe",
-   "rec": false,
-   "expert": true
+   "rec": true,
+   "expert": false
   },
   {
    "id": "nolock",
@@ -1661,8 +1664,8 @@
    ],
    "page": "tweaks",
    "level": "Advanced",
-   "rec": false,
-   "expert": true
+   "rec": true,
+   "expert": false
   },
   {
    "id": "hvci",
@@ -1995,6 +1998,253 @@
    "level": "Safe",
    "rec": false,
    "expert": true
+  },
+  {
+   "id": "autoencrypt",
+   "name": "No automatic disk encryption",
+   "desc": "Windows does not turn on BitLocker by itself. A disk that is already encrypted stays encrypted. Turn this off on a laptop you carry around.",
+   "cat": "System",
+   "ops": [
+    {
+     "r": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\BitLocker",
+     "n": "PreventDeviceEncryption",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "datatasks",
+   "name": "Usage data tasks off",
+   "desc": "Stops the scheduled jobs that collect and send usage data to Microsoft.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "ps": "datatasks",
+     "tasks": [
+      "Application Experience\\Microsoft Compatibility Appraiser",
+      "Application Experience\\Microsoft Compatibility Appraiser Exp",
+      "Application Experience\\ProgramDataUpdater",
+      "Application Experience\\MareBackup",
+      "Customer Experience Improvement Program\\Consolidator",
+      "Customer Experience Improvement Program\\UsbCeip",
+      "Feedback\\Siuf\\DmClient",
+      "Feedback\\Siuf\\DmClientOnScenarioDownload",
+      "Sustainability\\SustainabilityTelemetry",
+      "DiskDiagnostic\\Microsoft-Windows-DiskDiagnosticDataCollector",
+      "PI\\Sqm-Tasks",
+      "Autochk\\Proxy",
+      "PerformanceTrace\\ShowFeedbackToast",
+      "PerformanceTrace\\WhesvcToast",
+      "Flighting\\FeatureConfig\\BootstrapUsageDataReporting",
+      "Flighting\\FeatureConfig\\UsageDataFlushing",
+      "Flighting\\FeatureConfig\\UsageDataReceiver",
+      "Flighting\\FeatureConfig\\UsageDataReporting"
+     ]
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "ducking",
+   "name": "Game sound stays loud in calls",
+   "desc": "Windows no longer turns other sounds down when you talk on Discord or a call.",
+   "cat": "Gaming",
+   "ops": [
+    {
+     "r": "HKCU\\Software\\Microsoft\\Multimedia\\Audio",
+     "n": "UserDuckingPreference",
+     "v": 3
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "appstart",
+   "name": "Steam and Discord don't open by themselves",
+   "desc": "They open when you start them, not with Windows. Change it any time in Apps > Startup.",
+   "cat": "Background",
+   "ops": [
+    {
+     "ps": "appstart",
+     "names": [
+      "Steam",
+      "Discord"
+     ]
+    }
+   ],
+   "page": "perf",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "wallq",
+   "name": "Sharp wallpaper",
+   "desc": "Windows no longer squeezes wallpaper pictures. Restart, then set your wallpaper again to see it.",
+   "cat": "Interface",
+   "ops": [
+    {
+     "r": "HKCU\\Control Panel\\Desktop",
+     "n": "JPEGImportQuality",
+     "v": 100
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "typingdata",
+   "name": "Typing and handwriting reports off",
+   "desc": "Windows does not send samples of what you type or write to Microsoft.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\TextInput",
+     "n": "AllowLinguisticDataCollection",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\TabletPC",
+     "n": "PreventHandwritingDataSharing",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\HandwritingErrorReports",
+     "n": "PreventHandwritingErrorReports",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "appreport",
+   "name": "App list stays on this PC",
+   "desc": "Windows does not send Microsoft a list of your apps, your PC name or extra logs.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat",
+     "n": "DisableInventory",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat",
+     "n": "AITEnable",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+     "n": "AllowDeviceNameInTelemetry",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+     "n": "LimitDiagnosticLogCollection",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+     "n": "LimitDumpCollection",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "crossclip",
+   "name": "Clipboard stays on this PC",
+   "desc": "What you copy is not sent to your other devices. Win+V still works.",
+   "cat": "Privacy",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+     "n": "AllowCrossDeviceClipboard",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "aimenu",
+   "name": "No AI actions in the right-click menu",
+   "desc": "Removes the AI actions entry when you right-click a file.",
+   "cat": "Interface",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
+     "n": "HideAIActionsMenu",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "startsites",
+   "name": "No suggested sites or apps",
+   "desc": "No suggested websites in Start and no app ads in the Share window.",
+   "cat": "Interface",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
+     "n": "HideRecommendedPersonalizedSites",
+     "v": 1
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Sharesheet",
+     "n": "DisableShareAppPromotions",
+     "v": 1
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "autodl",
+   "name": "No map or voice downloads by themselves",
+   "desc": "Windows does not download maps and voice models in the background.",
+   "cat": "Background",
+   "ops": [
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Maps",
+     "n": "AutoDownloadAndUpdateMapData",
+     "v": 0
+    },
+    {
+     "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Speech",
+     "n": "AllowSpeechModelUpdate",
+     "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
   }
  ]
 }

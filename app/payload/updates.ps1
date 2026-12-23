@@ -6,6 +6,13 @@ function St($m){ Set-Content "$st\wu.status" $m; $m | Add-Content $log }
 if (Test-Path "$st\wu.all") {
  St 'Cleaning up after updates'
  if ((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend -EA 0).Start -eq 4 -and (Test-Path HKLM:\SYSTEM\CurrentControlSet\Services\MDCoreSvc)) { Stop-Service MDCoreSvc -Force -EA 0; Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\MDCoreSvc Start 4; "MDCoreSvc disabled" | Add-Content $log }
+ try {
+  $pd='C:\ProgramData\WhatOS'; $ap=@((Get-Content "$pd\state.json" -Raw -Encoding UTF8 | ConvertFrom-Json).applied)
+  $mf=if(Test-Path "$pd\tweaks.json"){ "$pd\tweaks.json" } else { Join-Path $PSScriptRoot 'tweaks.json' }
+  foreach($g in (Get-Content $mf -Raw -Encoding UTF8 | ConvertFrom-Json).groups){ if($ap -notcontains $g.id){ continue }
+   foreach($o in $g.ops){ if($o.ps -eq 'datatasks'){ foreach($p in $o.tasks){ $x=Get-ScheduledTask -TaskPath ('\Microsoft\Windows\'+$p.Substring(0,$p.LastIndexOf('\')+1)) -TaskName $p.Substring($p.LastIndexOf('\')+1) -EA 0; if($x -and $x.State -ne 'Disabled'){ $x | Disable-ScheduledTask -EA 0 | Out-Null; "set again after update: $p" | Add-Content $log } } }; if(-not $o.s){ continue }; $k="HKLM:\SYSTEM\CurrentControlSet\Services\$($o.s)"
+    if((Test-Path $k) -and (Get-ItemProperty $k).Start -ne $o.v){ Set-ItemProperty $k Start $o.v -Type DWord; if($o.v -eq 4){ Stop-Service $o.s -Force -EA 0 }; "set again after update: $($o.s)" | Add-Content $log } } }
+ } catch { "services after update: $($_.Exception.Message)" | Add-Content $log }
  $r = dism /Online /Cleanup-Image /StartComponentCleanup /ResetBase /Quiet 2>&1; "cleanup exit $LASTEXITCODE" | Add-Content $log
  Set-Content "$st\cleanup.done" (Get-Date)
  Unregister-ScheduledTask -TaskName WhatOSUpdate -Confirm:$false -EA 0
@@ -18,7 +25,12 @@ try {
  $us=New-Object -ComObject Microsoft.Update.Session; $us.ClientApplicationID='WhatOS'
  $seen=@{}
  foreach($ph in 'Driver','Software'){
- if($ph -eq 'Software'){ $prev=(Get-Item "$st\wu.done" -EA 0).LastWriteTime; Set-Content "$st\wu.done" (Get-Date); if(-not (Test-Path "$st\prep.done") -and (-not $prev -or $prev -gt (Get-CimInstance Win32_OperatingSystem).LastBootUpTime)){ "wu software after restart" | Add-Content $log; exit } }
+ if($ph -eq 'Software'){ $prev=(Get-Item "$st\wu.done" -EA 0).LastWriteTime; Set-Content "$st\wu.done" (Get-Date); if(-not (Test-Path "$st\prep.done") -and (-not $prev -or $prev -gt (Get-CimInstance Win32_OperatingSystem).LastBootUpTime)){ "wu software after restart" | Add-Content $log; exit }
+  if(-not (Test-Path "$st\prep.done")){
+   "wu waiting for setup" | Add-Content $log; Start-Sleep 60
+   for($i=0;$i -lt 7200 -and -not (Test-Path "$st\prep.done") -and @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | ? { $_.CommandLine -match 'whatos-prep' }).Count;$i++){ Start-Sleep 2 }
+   if(Test-Path "$st\prep.done"){ "wu software after setup" | Add-Content $log; exit }
+  } }
  for($round=1;$round -le 3;$round++){
   St $(if($ph -eq 'Driver'){ 'Looking for drivers' } else { 'Looking for Windows updates' })
   $sr=$us.CreateUpdateSearcher(); $sr.Online=$true

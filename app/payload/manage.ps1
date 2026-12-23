@@ -51,6 +51,11 @@ function NicKeys { @(Get-ChildItem $ifk -EA 0 | ? { $p = Get-ItemProperty $_.PSP
 function HasPlan { [bool]((powercfg /list | Out-String) -match $whatScheme) }
 function RegPath($r) { 'Registry::' + ($r -replace '^HKLM\\', 'HKEY_LOCAL_MACHINE\' -replace '^HKCU\\', 'HKEY_CURRENT_USER\') }
 function Norm($v) { if ($null -eq $v) { return $null }; if ($v -is [int] -or $v -is [long] -or $v -is [uint32]) { $x = [long]$v; if ($x -lt 0) { $x += 4294967296 }; return [string]$x }; [string]$v }
+$runOk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+function Data-Tasks($o) {
+    if (-not $script:sched) { $script:sched = New-Object -ComObject Schedule.Service; $script:sched.Connect() }
+    foreach ($p in $o.tasks) { $i = $p.LastIndexOf('\'); try { $script:sched.GetFolder('\Microsoft\Windows\' + $p.Substring(0, $i)).GetTask($p.Substring($i + 1)) } catch {} }
+}
 function Get-Op($o) {
     if ($o.r) { $v = $null; try { $v = Get-ItemPropertyValue (RegPath $o.r) $o.n -EA Stop } catch {}; return (Norm $v) }
     if ($o.s) { $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$($o.s)"; if (-not (Test-Path $k)) { return 'n/a' }; return (Norm (Get-ItemPropertyValue $k Start -EA 0)) }
@@ -64,6 +69,9 @@ function Get-Op($o) {
         'deskmenu' { if (-not (Test-Path $app)) { 'n/a' } elseif (Test-Path $deskMenu) { 'on' } else { 'off' } }
         'memcomp' { if ((Get-MMAgent).MemoryCompression) { 'off' } else { 'on' } }
         'nagle' { $k = NicKeys; if (-not $k) { 'n/a' } elseif (@($k | ? { (Get-ItemProperty $_.PSPath -EA 0).TcpAckFrequency -ne 1 }).Count -eq 0) { 'on' } else { 'off' } }
+        'anim' { $m = (Get-ItemProperty 'HKCU:\Control Panel\Desktop' -EA 0).UserPreferencesMask; if (-not $m -or $m.Count -lt 5) { 'n/a' } elseif ($m[4] -band 2) { 'off' } else { 'on' } }
+        'datatasks' { $t = Data-Tasks $o; if (-not $t) { 'n/a' } elseif (@($t | ? { $_.Enabled }).Count) { 'off' } else { 'on' } }
+        'appstart' { if (@($o.names | ? { $v = (Get-ItemProperty $runOk -EA 0).$_; -not $v -or -not ($v[0] -band 1) }).Count) { 'off' } else { 'on' } }
         default { 'n/a' }
     }
 }
@@ -110,6 +118,17 @@ function Set-Op($o, $on) {
         'classic' { if ($on) { New-Item $classic -Force | Out-Null; Set-ItemProperty $classic '(default)' '' } else { Remove-Item (Split-Path $classic) -Recurse -Force -EA 0 } }
         'clearram' { if ($on) { New-Item "$ramMenu\command" -Force | Out-Null; Set-ItemProperty $ramMenu MUIVerb 'Clear RAM'; Set-ItemProperty $ramMenu Icon 'C:\Program Files\WhatOS\WhatOSRam.exe,0'; Set-ItemProperty "$ramMenu\command" '(default)' '"C:\Program Files\WhatOS\WhatOSRam.exe"' } else { Remove-Item $ramMenu -Recurse -Force -EA 0 } }
         'deskmenu' { if ($on) { Build-Menu } else { Remove-Item $deskMenu -Recurse -Force -EA 0 } }
+        'anim' {
+            if (-not ('WhatAnim' -as [type])) { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WhatAnim { [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, int[] c, uint d); public static void Set(bool e) { foreach (uint a in new uint[] { 0x1043, 0x1003, 0x1005, 0x1007, 0x1015, 0x1017 }) SystemParametersInfo(a, 0, (IntPtr)(e ? 1 : 0), 3); SystemParametersInfo(0x49, 8, new[] { 8, e ? 1 : 0 }, 3); } }' }
+            [WhatAnim]::Set(-not $on)
+            $dk = 'HKCU:\Control Panel\Desktop'; $m = [byte[]](Get-ItemProperty $dk -EA 0).UserPreferencesMask
+            if ($m -and $m.Count -ge 5 -and [bool]($m[4] -band 2) -eq [bool]$on) { $m[4] = $m[4] -bxor 2; Set-ItemProperty $dk UserPreferencesMask $m -Type Binary }
+        }
+        'datatasks' { foreach ($t in Data-Tasks $o) { try { $t.Enabled = -not $on } catch {} } }
+        'appstart' {
+            if (-not (Test-Path $runOk)) { New-Item $runOk -Force | Out-Null }
+            foreach ($n in $o.names) { if ($on) { New-ItemProperty $runOk $n -PropertyType Binary -Value ([byte[]](3, 0, 0, 0) + [BitConverter]::GetBytes([DateTime]::Now.ToFileTime())) -Force | Out-Null } else { Remove-ItemProperty $runOk $n -EA 0 } }
+        }
         'memcomp' { if ($on) { Disable-MMAgent -MemoryCompression -EA 0 } else { Enable-MMAgent -MemoryCompression -EA 0 } }
         'nagle' { foreach ($k in NicKeys) { if ($on) { Set-ItemProperty $k.PSPath TcpAckFrequency 1 -Type DWord; Set-ItemProperty $k.PSPath TCPNoDelay 1 -Type DWord } else { Remove-ItemProperty $k.PSPath TcpAckFrequency, TCPNoDelay -EA 0 } } }
     }
@@ -187,7 +206,7 @@ function Write-Result($T, $bad, $src, $nm, $done) {
     [pscustomobject]@{ t = (Get-Date).ToString('yyyy-MM-dd HH:mm'); source = $src; name = [string]$nm; done = [bool]$done; on = @($T.GetEnumerator() | ? { $_.Value } | % { $_.Key }); off = @($T.GetEnumerator() | ? { -not $_.Value } | % { $_.Key }); bad = @($bad) } | ConvertTo-Json -Depth 5 | Set-Content $rf -Encoding UTF8
 }
 
-$knownPs = 'power', 'dyntick', 'hiber', 'reserved', 'classic', 'clearram', 'deskmenu', 'memcomp', 'nagle'
+$knownPs = 'power', 'dyntick', 'hiber', 'reserved', 'classic', 'clearram', 'deskmenu', 'memcomp', 'nagle', 'anim', 'datatasks', 'appstart'
 function Changes($s) {
     $of = if (Test-Path $i) { $i } elseif (Test-Path $b) { $b }
     $old = @{}; if ($of) { (Get-Content $of -Raw | ConvertFrom-Json).groups | % { $old[$_.id] = @($_.ops) } }
