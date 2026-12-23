@@ -54,7 +54,7 @@ namespace WhatOS
             if (!owner) return false;
             busyEv = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\WhatOSAppBusy");
             busyEv.Reset();
-            shows = Enumerable.Range(0, 5).Select(i => new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\WhatOSAppShow" + i)).ToArray();
+            shows = Enumerable.Range(0, 6).Select(i => new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\WhatOSAppShow" + i)).ToArray();
             return true;
         }
         static void Release()
@@ -94,6 +94,7 @@ namespace WhatOS
             catch { return false; }
         }
 
+        [System.Runtime.InteropServices.DllImport("shell32.dll")] static extern void SHChangeNotify(int ev, uint flags, IntPtr a, IntPtr b);
         static void Helpers()
         {
             Task.Run(() =>
@@ -115,6 +116,13 @@ $arg='--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File ""C:\Pr
 if(-not (Test-Path C:\ProgramData\WhatOS\noupdatecheck) -and (Get-ScheduledTask WhatOSUpdateCheck -EA 0).Actions.Arguments -ne $arg){
 $tr=@((New-ScheduledTaskTrigger -Daily -At 12:00), (New-ScheduledTaskTrigger -AtLogOn)); $tr[1].Delay='PT10M'
 Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument $arg) -Trigger $tr -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users') -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null }");
+                    var mk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WhatOS", "menu.txt");
+                    if (!File.Exists(mk) || File.ReadAllText(mk).Trim() != VerText)
+                    {
+                        MainForm.Manage("-Action menu");
+                        SHChangeNotify(0x08000000, 0x1000, IntPtr.Zero, IntPtr.Zero);
+                        File.WriteAllText(mk, VerText);
+                    }
                 }
                 catch (Exception ex) { try { File.AppendAllText(Path.Combine(Work, "manage.log"), DateTime.Now + " helpers: " + ex.Message + "\r\n"); } catch { } }
             });
@@ -205,7 +213,7 @@ Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAct
         static void Main(string[] args)
         {
             var a = string.Join(" ", args).ToLowerInvariant();
-            StartTab = a.Contains("updates") ? 1 : a.Contains("--uninstall") ? 3 : a.Contains("--result") ? 4 : 0;
+            StartTab = a.Contains("updates") ? 1 : a.Contains("--uninstall") ? 3 : a.Contains("--result") ? 4 : a.Contains("--game") ? 5 : 0;
             Directory.CreateDirectory(Work);
             var ai = Array.IndexOf(args, "--after");
             if (ai >= 0)

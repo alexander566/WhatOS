@@ -41,7 +41,7 @@ function Build-Menu {
         Verb "$deskMenu\shell\2game\shell\1on" 'Turn on' $null "`"$gm`" --on"
         Verb "$deskMenu\shell\2game\shell\2off" 'Turn off' $null "`"$gm`" --off"
         Remove-Item 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSGameMode' -Recurse -Force -EA 0
-    }
+    } else { Verb "$deskMenu\shell\2game" 'Set up Game Mode' "$app,0" "`"$app`" --game" }
     Verb "$deskMenu\shell\3power" 'Power plan' 'powercpl.dll,0'
     $n = 0; $l = powercfg /list | Out-String
     foreach ($p in @($whatScheme, 'WhatOS'), @($hpScheme, 'High performance'), @($balanced, 'Balanced')) { if ($l -match $p[0]) { $n++; Verb "$deskMenu\shell\3power\shell\$n" $p[1] $null "conhost.exe --headless powercfg.exe /setactive $($p[0])" } }
