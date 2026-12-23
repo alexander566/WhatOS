@@ -149,7 +149,7 @@ function Status($s) {
         $st = GState $g
         $mine = $s.applied -contains $g.id
         if ($mine -and $st -ne 'on' -and $st -ne 'n/a') { $st = 'yours' }
-        [pscustomobject]@{ id = $g.id; name = $g.name; desc = $g.desc; cat = $g.cat; page = $g.page; level = $g.level; rec = [bool]$g.rec; expert = [bool]$g.expert; state = $st }
+        [pscustomobject]@{ id = $g.id; name = $g.name; desc = $g.desc; cat = $g.cat; page = $g.page; level = $g.level; rec = [bool]$g.rec; expert = [bool]$g.expert; mineoff = [bool]($s.off -contains $g.id); state = $st }
     }
     [pscustomobject]@{ version = $s.version; manifest = $M.version; groups = @($list); failed = @($s.failed | ? { $_ }); history = @($s.history | select -First 30 | select t, a, id, name); result = (Read-Result) }
 }
@@ -298,6 +298,11 @@ switch ($Action) {
         foreach ($g in $M.groups) { if ((GState $g) -ne 'off') { Do-Set $S $g $false 'restore' } }
         Remove-Item $rf -Force -EA 0
         Set-Content "$dir\noupdatecheck" 1
+        $bk = Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked' -EA 0
+        if ($bk) { foreach ($v in $bk.Property) { if ([string]$bk.GetValue($v) -like 'WhatOS:*') { Remove-ItemProperty -LiteralPath $bk.PSPath -Name $v -EA 0 } } }
+        foreach ($h in 'HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER') { foreach ($c in '*', 'AllFilesystemObjects', 'Directory', 'Folder', 'Directory\Background', 'DesktopBackground', 'Drive') {
+            Get-ChildItem -LiteralPath "Registry::$h\SOFTWARE\Classes\$c\shell" -EA 0 | ? { $_.GetValue('LegacyDisable') -eq 'WhatOS' } | % { Remove-ItemProperty -LiteralPath $_.PSPath -Name LegacyDisable -EA 0 }
+        } }
         Unregister-ScheduledTask -TaskName WhatOSUpdateCheck, WhatOSClean -Confirm:$false -EA 0
     }
 }

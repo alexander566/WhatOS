@@ -265,6 +265,14 @@ Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAct
             }
         }
 
+        public static string ExeOf(string cmd)
+        {
+            cmd = Environment.ExpandEnvironmentVariables(cmd ?? "").Trim();
+            if (cmd.StartsWith("\"")) { var e = cmd.IndexOf('"', 1); return e > 0 ? cmd.Substring(1, e - 1) : cmd.Trim('"'); }
+            var m = System.Text.RegularExpressions.Regex.Match(cmd, @"^(.+?\.(exe|lnk|bat|cmd|vbs|msc))(\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : cmd.Split(' ')[0];
+        }
+
         public static string Text(string name)
         {
             using (var r = Res(name))
@@ -540,6 +548,7 @@ Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAct
                     case "power": { var act = m["act"] as string; Task.Run(() => { try { Send(new { type = "power", data = PowerPlans.Do(act, m) }); } catch (Exception ex) { Send(new { type = "power", err = ex.Message }); } }); break; }
                     case "net": { var act = m["act"] as string; Task.Run(() => { try { Send(new { type = "net", act, data = Net.Do(act, m) }); } catch (Exception ex) { Send(new { type = "net", act, err = ex.Message }); } }); break; }
                     case "svc": { var act = m["act"] as string; Task.Run(() => { try { Send(new { type = "svc", data = Svc.Do(act, m, json, Program.Text("payload.services.json")) }); } catch (Exception ex) { Send(new { type = "svc", err = ex.Message }); } }); break; }
+                    case "rclick": { var act = m["act"] as string; Task.Run(() => { try { if (act == "set") MenuItems.Set((string)m["id"], (bool)m["on"]); else if (act == "explorer") MenuItems.RestartExplorer(); Send(new { type = "rclick", act, list = MenuItems.List() }); } catch (Exception ex) { Send(new { type = "rclick", act, err = ex.Message }); } }); break; }
                     case "tools": { var act = m["act"] as string; Task.Run(() => { try { Send(new { type = "tools", act, data = Tools(act, m) }); } catch (Exception ex) { Send(new { type = "tools", act, err = ex.Message }); } }); break; }
                     case "stats": if (statsBusy || WindowState == FormWindowState.Minimized) break; statsBusy = true; Task.Run(() => { try { try { Send(new { type = "stats", data = Stats() }); } catch (Exception ex) { Send(new { type = "stats", err = ex.Message }); } } finally { statsBusy = false; } }); break;
                     case "sysinfo": Task.Run(() => SendCached("sysinfo", SysInfo)); break;
@@ -883,8 +892,30 @@ for($i=0;$i -lt 10 -and (Test-Path 'C:\Program Files\WhatOS\WhatOSGame.exe');$i+
                     if (k != null) foreach (var n in k.GetValueNames()) if (n.Length > 0) list.Add(new Dictionary<string, object> { ["id"] = hn + "|" + ap + "|" + n, ["name"] = n, ["cmd"] = k.GetValue(n)?.ToString(), ["on"] = On(hive, ap, n), ["all"] = hn == "HKLM" });
             foreach (var (dir, hive, hn) in new[] { (Environment.GetFolderPath(Environment.SpecialFolder.Startup), Microsoft.Win32.Registry.CurrentUser, "HKCU"), (Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), Microsoft.Win32.Registry.LocalMachine, "HKLM") })
                 try { foreach (var f in Directory.GetFiles(dir).Where(x => !x.EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase))) list.Add(new Dictionary<string, object> { ["id"] = hn + "|StartupFolder|" + Path.GetFileName(f), ["name"] = Path.GetFileNameWithoutExtension(f), ["cmd"] = f, ["on"] = On(hive, "StartupFolder", Path.GetFileName(f)), ["all"] = hn == "HKLM" }); } catch { }
-            return list.OrderBy(x => (string)x["name"], StringComparer.OrdinalIgnoreCase).ToList();
+            try { StartupRam(list); } catch { }
+            return list.OrderByDescending(x => x.TryGetValue("ram", out var r) ? (long)r : 0).ThenBy(x => (string)x["name"], StringComparer.OrdinalIgnoreCase).ToList();
         }
+
+        static void StartupRam(List<Dictionary<string, object>> list)
+        {
+            var raw = json2.DeserializeObject(Ps(@"$w=@{}; Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property IDProcess,WorkingSetPrivate | % { $w[[int]$_.IDProcess]=[long]$_.WorkingSetPrivate }
+ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Property ProcessId,ExecutablePath | ? ExecutablePath | % { ,@($_.ExecutablePath, [long]$w[[int]$_.ProcessId]) })")) as object[];
+            if (raw == null) return;
+            var procs = raw.Cast<object[]>().Select(x => ((string)x[0], Convert.ToInt64(x[1]))).ToList();
+            var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
+            object sh = null;
+            foreach (var it in list)
+            {
+                var exe = Program.ExeOf(it["cmd"] as string);
+                if (exe.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                    try { var t = Type.GetTypeFromProgID("WScript.Shell"); sh = sh ?? Activator.CreateInstance(t); var l = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { it["cmd"] }); exe = (string)l.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, l, null); } catch { continue; }
+                if (string.IsNullOrEmpty(exe) || !Path.IsPathRooted(exe)) continue;
+                var dir = Path.GetDirectoryName(exe).TrimEnd('\\') + "\\";
+                var whole = !exe.StartsWith(win, StringComparison.OrdinalIgnoreCase) && dir.Count(c => c == '\\') >= 3;
+                it["ram"] = procs.Where(p => string.Equals(p.Item1, exe, StringComparison.OrdinalIgnoreCase) || whole && p.Item1.StartsWith(dir, StringComparison.OrdinalIgnoreCase) && p.Item1.IndexOf("\\steamapps\\", StringComparison.OrdinalIgnoreCase) < 0).Sum(p => p.Item2);
+            }
+        }
+        static readonly JavaScriptSerializer json2 = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
         static readonly Dictionary<string, string[]> WinTools = new Dictionary<string, string[]>
         {
