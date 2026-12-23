@@ -75,7 +75,7 @@ namespace WhatOS
         {
             if (VerText == "dev" || Args.Contains("--portable")) return false;
             var self = Application.ExecutablePath;
-            if (string.Equals(Path.GetFullPath(self), InstExe, StringComparison.OrdinalIgnoreCase)) { Register(false); return false; }
+            if (string.Equals(Path.GetFullPath(self), InstExe, StringComparison.OrdinalIgnoreCase)) { Register(false); Helpers(); return false; }
             try
             {
                 Directory.CreateDirectory(InstDir);
@@ -92,6 +92,22 @@ namespace WhatOS
                 return true;
             }
             catch { return false; }
+        }
+
+        static void Helpers()
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    foreach (var n in new[] { "WhatOSRam.exe", "WhatOSLink.exe" }) Extract("payload." + n, Path.Combine(InstDir, n));
+                    MainForm.Ps(@"
+if(-not (Get-ScheduledTask WhatOSClearRAM -EA 0)){
+Register-ScheduledTask -TaskName WhatOSClearRAM -Action (New-ScheduledTaskAction -Execute 'C:\Program Files\WhatOS\WhatOSRam.exe') -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Administrators' -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)) -Force | Out-Null
+$ts=New-Object -ComObject Schedule.Service; $ts.Connect(); $ts.GetFolder('\').GetTask('WhatOSClearRAM').SetSecurityDescriptor('D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;AU)',0) }");
+                }
+                catch (Exception ex) { try { File.AppendAllText(Path.Combine(Work, "manage.log"), DateTime.Now + " helpers: " + ex.Message + "\r\n"); } catch { } }
+            });
         }
 
         static void Register(bool fresh)
@@ -517,7 +533,7 @@ namespace WhatOS
                     case "uninstall": Task.Run(() => { Manage("-Action restore"); Ps(@"
 Unregister-ScheduledTask -TaskName WhatOSUpdateCheck, WhatOSClean, WhatOSApply -Confirm:$false -EA 0
 Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WhatOS' -Recurse -Force -EA 0
-Remove-Item 'HKLM:\SOFTWARE\Classes\whatos', 'HKLM:\SOFTWARE\Classes\AppUserModelId\WhatOS', 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSClearRAM' -Recurse -Force -EA 0
+Remove-Item 'HKLM:\SOFTWARE\Classes\whatos', 'HKLM:\SOFTWARE\Classes\AppUserModelId\WhatOS', 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSClearRAM', 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOS' -Recurse -Force -EA 0
 Unregister-ScheduledTask -TaskName WhatOSClearRAM -Confirm:$false -EA 0
 Unregister-ScheduledTask -TaskName WhatOSGameMode -Confirm:$false -EA 0
 Get-Process WhatOSGame -EA 0 | Stop-Process -Force
@@ -595,12 +611,14 @@ Copy-Item '" + src + @"' $e -Force
 $s=New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4
 Register-ScheduledTask WhatOSGameMode -Action (New-ScheduledTaskAction -Execute $e) -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Settings $s -Principal (New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Administrators' -RunLevel Highest) -Force | Out-Null
 Start-ScheduledTask WhatOSGameMode
+if(Test-Path 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOS'){ exit }
 $k='HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSGameMode'
 New-Item ""$k\shell\on\command"", ""$k\shell\off\command"" -Force | Out-Null
 Set-ItemProperty $k MUIVerb 'Game Mode'; Set-ItemProperty $k SubCommands ''; Set-ItemProperty $k Icon ""$e,0""
 Set-ItemProperty ""$k\shell\on"" MUIVerb 'Turn on'; Set-ItemProperty ""$k\shell\off"" MUIVerb 'Turn off'
 Set-ItemProperty ""$k\shell\on\command"" '(default)' ""`""$e`"" --on""; Set-ItemProperty ""$k\shell\off\command"" '(default)' ""`""$e`"" --off""
 ");
+                Manage("-Action menu");
                 System.Threading.Thread.Sleep(1500);
             }
             else if (act == "remove")
@@ -611,7 +629,9 @@ Set-ItemProperty ""$k\shell\on\command"" '(default)' ""`""$e`"" --on""; Set-Item
 Unregister-ScheduledTask -TaskName WhatOSGameMode -Confirm:$false -EA 0
 Get-Process WhatOSGame -EA 0 | Stop-Process -Force
 Remove-Item 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSGameMode' -Recurse -Force -EA 0
+for($i=0;$i -lt 10 -and (Test-Path 'C:\Program Files\WhatOS\WhatOSGame.exe');$i++){ Remove-Item 'C:\Program Files\WhatOS\WhatOSGame.exe' -Force -EA 0; Start-Sleep -Milliseconds 300 }
 ");
+                Manage("-Action menu");
             }
             else if (act == "cfg" && cfg != null) { Directory.CreateDirectory(Path.GetDirectoryName(GmFile("gm.json"))); File.WriteAllText(GmFile("gm.json"), json.Serialize(cfg)); GmSignal("Reload"); System.Threading.Thread.Sleep(300); }
             else if (act == "scan") { using (var p = Process.Start(new ProcessStartInfo(GmExe, "--scan") { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit(60000); GmSignal("Reload"); System.Threading.Thread.Sleep(300); }
@@ -1076,7 +1096,7 @@ A ($null -ne $pg) 'Internet' 'Ping to 1.1.1.1' $(if($null -ne $pg){""$([int]$pg)
 $f=(Get-Volume C).SizeRemaining; A ($f -gt 20GB) 'Free space on C:' ""$([math]::Round($f/1GB)) GB free"" $(if($f -gt 20GB){'Good'}else{'Low'}) 'clean'
 @($r) | ConvertTo-Json -Compress -Depth 3"));
 
-        static string Ps(string script)
+        internal static string Ps(string script)
         {
             var f = Path.Combine(Program.Work, "q" + Guid.NewGuid().ToString("N") + ".ps1");
             File.WriteAllText(f, "[Console]::OutputEncoding=[Text.Encoding]::UTF8\r\n" + script, new UTF8Encoding(true));

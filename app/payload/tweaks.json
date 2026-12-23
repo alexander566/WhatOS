@@ -1,5 +1,5 @@
 {
- "version": 6,
+ "version": 7,
  "groups": [
   {
    "id": "services",
@@ -662,6 +662,20 @@
    "ops": [
     {
      "ps": "clearram"
+    }
+   ],
+   "rec": true
+  },
+  {
+   "id": "deskmenu",
+   "name": "WhatOS in the desktop menu",
+   "desc": "Right-click the desktop to open WhatOS, switch the power plan or turn Game Mode on and off.",
+   "page": "tweaks",
+   "cat": "Right-click menu",
+   "level": "Safe",
+   "ops": [
+    {
+     "ps": "deskmenu"
     }
    ],
    "rec": true

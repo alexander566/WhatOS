@@ -25,6 +25,27 @@ $pw = @(
 
 $classic = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
 $ramMenu = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSClearRAM'
+$deskMenu = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\DesktopBackground\Shell\WhatOS'
+$app = 'C:\Program Files\WhatOS\WhatOS.exe'
+function Verb($k, $t, $icon, $cmd) {
+    New-Item $k -Force | Out-Null; Set-ItemProperty $k MUIVerb $t; if ($icon) { Set-ItemProperty $k Icon $icon }
+    if ($cmd) { New-Item "$k\command" -Force | Out-Null; Set-ItemProperty "$k\command" '(default)' $cmd } else { Set-ItemProperty $k SubCommands '' }
+}
+function Build-Menu {
+    Remove-Item $deskMenu -Recurse -Force -EA 0
+    Verb $deskMenu 'WhatOS' "$app,0"
+    Verb "$deskMenu\shell\1open" 'Open WhatOS' "$app,0" "`"$app`""
+    $gm = 'C:\Program Files\WhatOS\WhatOSGame.exe'
+    if (Test-Path $gm) {
+        Verb "$deskMenu\shell\2game" 'Game Mode' "$gm,0"
+        Verb "$deskMenu\shell\2game\shell\1on" 'Turn on' $null "`"$gm`" --on"
+        Verb "$deskMenu\shell\2game\shell\2off" 'Turn off' $null "`"$gm`" --off"
+        Remove-Item 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSGameMode' -Recurse -Force -EA 0
+    }
+    Verb "$deskMenu\shell\3power" 'Power plan' 'powercpl.dll,0'
+    $n = 0; $l = powercfg /list | Out-String
+    foreach ($p in @($whatScheme, 'WhatOS'), @($hpScheme, 'High performance'), @($balanced, 'Balanced')) { if ($l -match $p[0]) { $n++; Verb "$deskMenu\shell\3power\shell\$n" $p[1] $null "conhost.exe --headless powercfg.exe /setactive $($p[0])" } }
+}
 $ifk = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces'
 function NicKeys { @(Get-ChildItem $ifk -EA 0 | ? { $p = Get-ItemProperty $_.PSPath -EA 0; $p.DhcpIPAddress -or ($p.IPAddress -and "$($p.IPAddress)".Trim()) }) }
 function HasPlan { [bool]((powercfg /list | Out-String) -match $whatScheme) }
@@ -40,6 +61,7 @@ function Get-Op($o) {
         'reserved' { if ((Get-ItemPropertyValue HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ReserveManager ShippedWithReserves -EA 0) -eq 0) { 'on' } else { 'off' } }
         'classic' { if (Test-Path $classic) { 'on' } else { 'off' } }
         'clearram' { if (-not (Test-Path 'C:\Program Files\WhatOS\WhatOSRam.exe')) { 'n/a' } elseif (Test-Path $ramMenu) { 'on' } else { 'off' } }
+        'deskmenu' { if (-not (Test-Path $app)) { 'n/a' } elseif (Test-Path $deskMenu) { 'on' } else { 'off' } }
         'memcomp' { if ((Get-MMAgent).MemoryCompression) { 'off' } else { 'on' } }
         'nagle' { $k = NicKeys; if (-not $k) { 'n/a' } elseif (@($k | ? { (Get-ItemProperty $_.PSPath -EA 0).TcpAckFrequency -ne 1 }).Count -eq 0) { 'on' } else { 'off' } }
     }
@@ -79,12 +101,14 @@ function Set-Op($o, $on) {
                 foreach ($s in $pw) { powercfg /setacvalueindex $ps $s[0] $s[1] $s[2] | Out-Null }
                 powercfg /setactive $ps | Out-Null
             } else { if ((powercfg /getactivescheme) -match "$whatScheme|$hpScheme") { powercfg /setactive $balanced | Out-Null }; if (HasPlan) { powercfg /delete $whatScheme | Out-Null } }
+            if (Test-Path $deskMenu) { Build-Menu }
         }
         'dyntick' { if ($on) { bcdedit /set disabledynamictick yes | Out-Null } else { bcdedit /deletevalue disabledynamictick | Out-Null } }
         'hiber' { if ($on) { powercfg /h off } else { powercfg /h on } }
         'reserved' { Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ReserveManager ShippedWithReserves $(if ($on) { 0 } else { 1 }) -Type DWord -EA 0; Start-Process dism.exe "/Online /Set-ReservedStorageState /State:$(if ($on) { 'Disabled' } else { 'Enabled' })" -WindowStyle Hidden }
         'classic' { if ($on) { New-Item $classic -Force | Out-Null; Set-ItemProperty $classic '(default)' '' } else { Remove-Item (Split-Path $classic) -Recurse -Force -EA 0 } }
         'clearram' { if ($on) { New-Item "$ramMenu\command" -Force | Out-Null; Set-ItemProperty $ramMenu MUIVerb 'Clear RAM'; Set-ItemProperty $ramMenu Icon 'C:\Program Files\WhatOS\WhatOSRam.exe,0'; Set-ItemProperty "$ramMenu\command" '(default)' '"C:\Program Files\WhatOS\WhatOSRam.exe"' } else { Remove-Item $ramMenu -Recurse -Force -EA 0 } }
+        'deskmenu' { if ($on) { Build-Menu } else { Remove-Item $deskMenu -Recurse -Force -EA 0 } }
         'memcomp' { if ($on) { Disable-MMAgent -MemoryCompression -EA 0 } else { Enable-MMAgent -MemoryCompression -EA 0 } }
         'nagle' { foreach ($k in NicKeys) { if ($on) { Set-ItemProperty $k.PSPath TcpAckFrequency 1 -Type DWord; Set-ItemProperty $k.PSPath TCPNoDelay 1 -Type DWord } else { Remove-ItemProperty $k.PSPath TcpAckFrequency, TCPNoDelay -EA 0 } } }
     }
@@ -177,6 +201,7 @@ $S = Load
 if ($S.applied -contains 'power' -and -not (HasPlan) -and (powercfg /getactivescheme) -match $hpScheme) { Set-Op ([pscustomobject]@{ ps = 'power' }) $true }
 switch ($Action) {
     'status' { }
+    'menu' { if (Test-Path $deskMenu) { Build-Menu } }
     'apply' { $g = $M.groups | ? id -eq $Id; if ($g) { Do-Set $S $g $true 'on' } }
     'revert' { $g = $M.groups | ? id -eq $Id; if ($g) { Do-Set $S $g $false 'off' } }
     'applyset' { foreach ($i in ($Id -split ',')) { $g = $M.groups | ? id -eq $i; if ($g) { Do-Set $S $g $true 'on' } } }
