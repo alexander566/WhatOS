@@ -14,6 +14,7 @@ if (Test-Path "$st\wu.all") {
     if((Test-Path $k) -and (Get-ItemProperty $k).Start -ne $o.v){ Set-ItemProperty $k Start $o.v -Type DWord; if($o.v -eq 4){ Stop-Service $o.s -Force -EA 0 }; "set again after update: $($o.s)" | Add-Content $log } } }
  } catch { "services after update: $($_.Exception.Message)" | Add-Content $log }
  $r = dism /Online /Cleanup-Image /StartComponentCleanup /ResetBase /Quiet 2>&1; "cleanup exit $LASTEXITCODE" | Add-Content $log
+ if((Get-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive -EA 0).DisableFileSyncNGSC -eq 1){ foreach($f in "$env:windir\System32\OneDriveSetup.exe","$env:windir\SysWOW64\OneDriveSetup.exe"){ if(Test-Path $f){ takeown.exe /f $f /a 2>&1 | Out-Null; icacls.exe $f /grant '*S-1-5-32-544:F' 2>&1 | Out-Null; Remove-Item $f -Force -EA 0; "OneDrive setup removed: $(-not (Test-Path $f))" | Add-Content $log } } }
  Set-Content "$st\cleanup.done" (Get-Date)
  Unregister-ScheduledTask -TaskName WhatOSUpdate -Confirm:$false -EA 0
  "end $(Get-Date)" | Add-Content $log

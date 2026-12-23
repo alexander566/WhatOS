@@ -52,6 +52,7 @@ function HasPlan { [bool]((powercfg /list | Out-String) -match $whatScheme) }
 function RegPath($r) { 'Registry::' + ($r -replace '^HKLM\\', 'HKEY_LOCAL_MACHINE\' -replace '^HKCU\\', 'HKEY_CURRENT_USER\') }
 function Norm($v) { if ($null -eq $v) { return $null }; if ($v -is [int] -or $v -is [long] -or $v -is [uint32]) { $x = [long]$v; if ($x -lt 0) { $x += 4294967296 }; return [string]$x }; [string]$v }
 $runOk = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+$odPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive'
 function Data-Tasks($o) {
     if (-not $script:sched) { $script:sched = New-Object -ComObject Schedule.Service; $script:sched.Connect() }
     foreach ($p in $o.tasks) { $i = $p.LastIndexOf('\'); try { $script:sched.GetFolder('\Microsoft\Windows\' + $p.Substring(0, $i)).GetTask($p.Substring($i + 1)) } catch {} }
@@ -69,9 +70,12 @@ function Get-Op($o) {
         'deskmenu' { if (-not (Test-Path $app)) { 'n/a' } elseif (Test-Path $deskMenu) { 'on' } else { 'off' } }
         'memcomp' { if ((Get-MMAgent).MemoryCompression) { 'off' } else { 'on' } }
         'nagle' { $k = NicKeys; if (-not $k) { 'n/a' } elseif (@($k | ? { (Get-ItemProperty $_.PSPath -EA 0).TcpAckFrequency -ne 1 }).Count -eq 0) { 'on' } else { 'off' } }
+        'onedrive' {
+            if ((Get-ItemProperty $odPol -EA 0).DisableFileSyncNGSC -eq 1) { 'on' }
+            elseif (@("$env:LOCALAPPDATA\Microsoft\OneDrive\OneDrive.exe", "$env:ProgramFiles\Microsoft OneDrive\OneDrive.exe", "${env:ProgramFiles(x86)}\Microsoft OneDrive\OneDrive.exe" | ? { Test-Path $_ }).Count) { 'n/a' } else { 'off' }
+        }
         'anim' { $m = (Get-ItemProperty 'HKCU:\Control Panel\Desktop' -EA 0).UserPreferencesMask; if (-not $m -or $m.Count -lt 5) { 'n/a' } elseif ($m[4] -band 2) { 'off' } else { 'on' } }
         'datatasks' { $t = Data-Tasks $o; if (-not $t) { 'n/a' } elseif (@($t | ? { $_.Enabled }).Count) { 'off' } else { 'on' } }
-        'appstart' { if (@($o.names | ? { $v = (Get-ItemProperty $runOk -EA 0).$_; -not $v -or -not ($v[0] -band 1) }).Count) { 'off' } else { 'on' } }
         default { 'n/a' }
     }
 }
@@ -124,11 +128,17 @@ function Set-Op($o, $on) {
             $dk = 'HKCU:\Control Panel\Desktop'; $m = [byte[]](Get-ItemProperty $dk -EA 0).UserPreferencesMask
             if ($m -and $m.Count -ge 5 -and [bool]($m[4] -band 2) -eq [bool]$on) { $m[4] = $m[4] -bxor 2; Set-ItemProperty $dk UserPreferencesMask $m -Type Binary }
         }
-        'datatasks' { foreach ($t in Data-Tasks $o) { try { $t.Enabled = -not $on } catch {} } }
-        'appstart' {
-            if (-not (Test-Path $runOk)) { New-Item $runOk -Force | Out-Null }
-            foreach ($n in $o.names) { if ($on) { New-ItemProperty $runOk $n -PropertyType Binary -Value ([byte[]](3, 0, 0, 0) + [BitConverter]::GetBytes([DateTime]::Now.ToFileTime())) -Force | Out-Null } else { Remove-ItemProperty $runOk $n -EA 0 } }
+        'onedrive' {
+            if (-not $on) { Remove-ItemProperty $odPol DisableFileSyncNGSC -EA 0; return }
+            if ((Get-Op $o) -eq 'n/a') { return }
+            if (-not (Test-Path $odPol)) { New-Item $odPol -Force | Out-Null }
+            Set-ItemProperty $odPol DisableFileSyncNGSC 1 -Type DWord
+            reg.exe delete 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v OneDriveSetup /f 2>&1 | Out-Null
+            reg.exe load HKLM\WhatDef C:\Users\Default\NTUSER.DAT 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { reg.exe delete 'HKLM\WhatDef\Software\Microsoft\Windows\CurrentVersion\Run' /v OneDriveSetup /f 2>&1 | Out-Null; reg.exe unload HKLM\WhatDef 2>&1 | Out-Null }
+            foreach ($f in "$env:windir\System32\OneDriveSetup.exe", "$env:windir\SysWOW64\OneDriveSetup.exe") { if (Test-Path $f) { takeown.exe /f $f /a 2>&1 | Out-Null; icacls.exe $f /grant '*S-1-5-32-544:F' 2>&1 | Out-Null; Remove-Item $f -Force -EA 0 } }
         }
+        'datatasks' { foreach ($t in Data-Tasks $o) { try { $t.Enabled = -not $on } catch {} } }
         'memcomp' { if ($on) { Disable-MMAgent -MemoryCompression -EA 0 } else { Enable-MMAgent -MemoryCompression -EA 0 } }
         'nagle' { foreach ($k in NicKeys) { if ($on) { Set-ItemProperty $k.PSPath TcpAckFrequency 1 -Type DWord; Set-ItemProperty $k.PSPath TCPNoDelay 1 -Type DWord } else { Remove-ItemProperty $k.PSPath TcpAckFrequency, TCPNoDelay -EA 0 } } }
     }
@@ -206,7 +216,7 @@ function Write-Result($T, $bad, $src, $nm, $done) {
     [pscustomobject]@{ t = (Get-Date).ToString('yyyy-MM-dd HH:mm'); source = $src; name = [string]$nm; done = [bool]$done; on = @($T.GetEnumerator() | ? { $_.Value } | % { $_.Key }); off = @($T.GetEnumerator() | ? { -not $_.Value } | % { $_.Key }); bad = @($bad) } | ConvertTo-Json -Depth 5 | Set-Content $rf -Encoding UTF8
 }
 
-$knownPs = 'power', 'dyntick', 'hiber', 'reserved', 'classic', 'clearram', 'deskmenu', 'memcomp', 'nagle', 'anim', 'datatasks', 'appstart'
+$knownPs = 'power', 'dyntick', 'hiber', 'reserved', 'classic', 'clearram', 'deskmenu', 'memcomp', 'nagle', 'anim', 'datatasks', 'onedrive'
 function Changes($s) {
     $of = if (Test-Path $i) { $i } elseif (Test-Path $b) { $b }
     $old = @{}; if ($of) { (Get-Content $of -Raw | ConvertFrom-Json).groups | % { $old[$_.id] = @($_.ops) } }
@@ -230,6 +240,11 @@ function Changes($s) {
     }
 }
 $S = Load
+if ($S.applied -contains 'appstart' -and -not @($M.groups | ? id -eq 'appstart').Count) {
+    $h = @($S.history | ? id -eq 'appstart')[0]
+    if (-not ($h -and @($h.before)[0] -eq 'on')) { foreach ($n in 'Steam', 'Discord') { $v = (Get-ItemProperty $runOk -EA 0).$n; if ($v -and ($v[0] -band 1)) { Remove-ItemProperty $runOk $n -EA 0 } } }
+    $S.applied = @($S.applied | ? { $_ -ne 'appstart' }); Save $S
+}
 if ($S.applied -contains 'power' -and -not (HasPlan) -and (powercfg /getactivescheme) -match $hpScheme) { Set-Op ([pscustomobject]@{ ps = 'power' }) $true }
 switch ($Action) {
     'status' { }

@@ -1,5 +1,5 @@
 {
- "version": 8,
+ "version": 9,
  "groups": [
   {
    "id": "services",
@@ -2069,25 +2069,6 @@
    "expert": false
   },
   {
-   "id": "appstart",
-   "name": "Steam and Discord don't open by themselves",
-   "desc": "They open when you start them, not with Windows. Change it any time in Apps > Startup.",
-   "cat": "Background",
-   "ops": [
-    {
-     "ps": "appstart",
-     "names": [
-      "Steam",
-      "Discord"
-     ]
-    }
-   ],
-   "page": "perf",
-   "level": "Safe",
-   "rec": true,
-   "expert": false
-  },
-  {
    "id": "wallq",
    "name": "Sharp wallpaper",
    "desc": "Windows no longer squeezes wallpaper pictures. Restart, then set your wallpaper again to see it.",
@@ -2239,6 +2220,21 @@
      "r": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Speech",
      "n": "AllowSpeechModelUpdate",
      "v": 0
+    }
+   ],
+   "page": "tweaks",
+   "level": "Safe",
+   "rec": true,
+   "expert": false
+  },
+  {
+   "id": "onedrive",
+   "name": "No OneDrive",
+   "desc": "Windows does not install OneDrive by itself, and it cannot start if something else adds it. Skipped if you already use it on this PC.",
+   "cat": "System",
+   "ops": [
+    {
+     "ps": "onedrive"
     }
    ],
    "page": "tweaks",
