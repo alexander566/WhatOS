@@ -18,7 +18,7 @@ function Fail($msg) {
 trap { Fail "Unexpected error: $($_.Exception.Message)" }
 function L($m) { Write-Output "$(Get-Date -f HH:mm:ss) $m" }
 
-$picks = Get-Content "$Payload\picks.json" -Raw | ConvertFrom-Json
+$picks = Get-Content "$Payload\picks.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $whatos = $picks.win -eq 'whatos'
 $dl = $whatos -and -not $picks.iso
 $usb = $picks.method -eq 'usb'
@@ -71,6 +71,7 @@ function Get-WimBootIndex($wim) {
 }
 
 P 0 0 'Checking this PC'
+if ($whatos) { foreach ($x in 'WhatOS.exe', 'WhatOSLink.exe', 'WhatOSRam.exe', 'WhatOSGame.exe') { if (-not (Test-Path "$Payload\$x")) { Fail "The WhatOS app could not be added to the installer ($x is missing). Nothing was changed. Download WhatOS again and try once more." } } }
 if ($usb) {
     $ud = Get-Disk -Number ([int]$picks.usb) -EA 0
     if (-not $ud -or $ud.BusType -ne 'USB') { Fail 'The USB stick was not found. Plug it in and try again.' }
@@ -255,8 +256,13 @@ if ($usb) {
     P 1 100 "USB stick ready ($B $W)"
 } else {
     $sup = Get-PartitionSupportedSize -DriveLetter C
+    if ($c.Size - $sup.SizeMin -lt $need + 2GB -and (Get-Volume C).SizeRemaining -gt $need + 3GB) {
+        P 0 90 'Making room on C:'
+        try { L "room $(& "$Payload\room.ps1" -Need ([long]$need))" } catch { L "room: $($_.Exception.Message)" }
+        $sup = Get-PartitionSupportedSize -DriveLetter C
+    }
     if ($c.Size - $sup.SizeMin -lt $need + 2GB) {
-        if ((Get-Volume C).SizeRemaining -gt $need + 2GB) { Fail ("Windows can only make {0:N1} GB free on C: right now because of files it can't move (restore points, page file). Restart the PC and try again, or use a USB stick." -f (($c.Size - $sup.SizeMin) / 1GB)) }
+        if ((Get-Volume C).SizeRemaining -gt $need + 2GB) { Fail ("Windows can only make {0:N1} GB free on C: right now because of files it can't move. Restart the PC and try again, or use a USB stick." -f (($c.Size - $sup.SizeMin) / 1GB)) }
         Fail ("Not enough free space on C:. Free up {0:N1} GB and try again." -f (($need + 2GB - ($c.Size - $sup.SizeMin)) / 1GB))
     }
     $serial = (Get-PhysicalDisk | ? { $_.DeviceId -eq "$($disk.Number)" }).SerialNumber
@@ -340,6 +346,7 @@ $ed = $picks.ed
 if (-not $whatos -or -not $ed -or $ed -eq 'auto') { $cap = (Get-CimInstance Win32_OperatingSystem).Caption; $ed = if ($cap -match 'Pro' -or (-not $whatos -and $cap -notmatch 'Home')) { 'pro' } else { 'home' } }
 $want = if ($ed -eq 'pro') { ' Pro(fessional)?$' } else { ' Home$' }
 $pick = $imgs | ? { $_.ImageName -match $want -and $_.ImageName -notmatch ' N$| N |Single|Education' } | select -First 1
+if (-not $whatos -and $picks.index) { $pick = $imgs | ? { $_.ImageIndex -eq [int]$picks.index } | select -First 1; if (-not $pick) { Fail 'The edition you picked is not in this ISO any more. Pick the ISO again.' } }
 if (-not $pick) { $pick = $imgs | ? { $_.ImageName -match 'Windows' } | select -Last 1 }
 if (-not $pick -and -not $whatos) { $pick = $imgs | select -Last 1 }
 if (-not $pick) { Fail 'No Windows edition found in this ISO.' }
@@ -372,7 +379,17 @@ if ($whatos) {
         'VLC' = 'VideoLAN.VLC|admin'; 'Spotify' = 'https://download.scdn.co/SpotifySetup.exe|user|Spotify|/silent'; 'OBS' = 'OBSProject.OBSStudio|admin' }
     $al = foreach ($k in 'browser', 'zip', 'games', 'chat', 'media') { foreach ($a in @(@($picks.apps.$k) + $(if ($k -eq 'games' -and @($picks.apps.games) -contains 'Xbox') { 'Gaming Services' }))) { $v = $ids[$a]; if ($v -match '^https?://') { $v } elseif ($v) { "$v|$a" } } }
     Set-Content "$H\apps.txt" -Value @($al) -Encoding ascii; Copy-Item "$Payload\apps.ps1" $H; L "apps $($al -join ', ')"
-    @("set MITIG=$(& $b $picks.mitig)", "set DEF=$(& $b $picks.def)", "set XBOX=$(& $b $picks.xbox)", "set STORE=$(& $b $picks.store)", "set KEEPAPPS=$($keep -join ' ')", "set EDGE=$edge") | Set-Content "$H\choices.cmd" -Encoding ascii
+    @("set MITIG=$(& $b $picks.mitig)", "set DEF=$(& $b $picks.def)", "set XBOX=$(& $b $picks.xbox)", "set STORE=$(& $b $picks.store)", "set KEEPAPPS=$($keep -join ' ')", "set EDGE=$edge", "set PRINT=$(& $b $picks.print)", "set BIO=$(& $b $picks.bio)") | Set-Content "$H\choices.cmd" -Encoding ascii
+}
+if ($whatos -and $picks.settings) {
+    $ps = $picks.settings
+    $on = @($ps.on | ? { $_ }); $off = @($ps.off | ? { $_ })
+    foreach ($x in @(@('mitig', $picks.mitig), @('printing', $picks.print), @('biometric', $picks.bio))) {
+        $on = @($on | ? { $_ -ne $x[0] }); $off = @($off | ? { $_ -ne $x[0] })
+        if ($x[1] -eq 'remove') { $on += $x[0] } else { $off += $x[0] }
+    }
+    [ordered]@{ name = [string]$ps.name; on = $on; off = $off } | ConvertTo-Json | Set-Content "$H\settings.json" -Encoding UTF8
+    L "settings file $($ps.name): $($on.Count) on, $($off.Count) off"
 }
 if ($picks.test -and $whatos) {
     Copy-Item "$Payload\pe-test.xml" "$H\pe.xml" -Force

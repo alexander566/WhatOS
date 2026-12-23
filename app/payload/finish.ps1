@@ -4,6 +4,7 @@ if (-not $v) { Write-Output '@error|No WhatOS installer found on this PC.'; exit
 $W = "$($v.DriveLetter):"
 $g = (Get-Content "$W\whatos\bcd.id" -EA 0 | select -First 1)
 if ($Action -eq 'restart') {
+    if (-not $g -or (bcdedit /enum $g /v | Out-String) -notlike "*$g*") { Write-Output '@error|The installer start entry is gone. Remove the installer and make it again.'; exit 1 }
     bcdedit /bootsequence $g | Out-Null
     try { if ((Get-BitLockerVolume -MountPoint C: -EA Stop).ProtectionStatus -eq 'On') { Suspend-BitLocker -MountPoint C: -RebootCount 1 | Out-Null } } catch {}
     shutdown /r /t 3 /c 'WhatOS: restarting into the installer'

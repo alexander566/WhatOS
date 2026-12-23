@@ -1,10 +1,10 @@
 {
- "version": 5,
+ "version": 6,
  "groups": [
   {
    "id": "services",
    "name": "Unused background services",
-   "desc": "Telemetry, maps, print, smart card, phone, error reporting and other services most PCs never use.",
+   "desc": "Telemetry, maps, smart card, phone, error reporting and other services most PCs never use.",
    "cat": "Background",
    "ops": [
     {
@@ -54,16 +54,6 @@
     },
     {
      "s": "InventorySvc",
-     "v": 4,
-     "d": 3
-    },
-    {
-     "s": "Spooler",
-     "v": 4,
-     "d": 2
-    },
-    {
-     "s": "PrintNotify",
      "v": 4,
      "d": 3
     },
@@ -176,11 +166,6 @@
      "s": "CDPSvc",
      "v": 4,
      "d": 2
-    },
-    {
-     "s": "WbioSrvc",
-     "v": 4,
-     "d": 3
     }
    ],
    "page": "perf",
@@ -188,9 +173,48 @@
    "rec": true
   },
   {
+   "id": "printing",
+   "name": "Printing off",
+   "desc": "Printers and Print to PDF stop working. Only for PCs that never print.",
+   "cat": "Background",
+   "ops": [
+    {
+     "s": "Spooler",
+     "v": 4,
+     "d": 2
+    },
+    {
+     "s": "PrintNotify",
+     "v": 4,
+     "d": 3
+    }
+   ],
+   "page": "perf",
+   "level": "Advanced",
+   "rec": false,
+   "expert": true
+  },
+  {
+   "id": "biometric",
+   "name": "Fingerprint and face sign-in off",
+   "desc": "Windows Hello fingerprint and face stop working. PIN and password still work.",
+   "cat": "Background",
+   "ops": [
+    {
+     "s": "WbioSrvc",
+     "v": 4,
+     "d": 3
+    }
+   ],
+   "page": "perf",
+   "level": "Advanced",
+   "rec": false,
+   "expert": true
+  },
+  {
    "id": "power",
    "name": "WhatOS power plan",
-   "desc": "High performance plan with tested CPU idle and boost settings (plugged in).",
+   "desc": "WhatOS's own plan, based on High performance, with tested CPU idle and boost settings (plugged in).",
    "cat": "Power",
    "ops": [
     {

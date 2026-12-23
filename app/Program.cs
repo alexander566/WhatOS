@@ -25,6 +25,52 @@ namespace WhatOS
         public const string InstDir = @"C:\Program Files\WhatOS";
         static string InstExe => Path.Combine(InstDir, "WhatOS.exe");
 
+        static System.Threading.Mutex one;
+        static bool owner;
+        static System.Threading.EventWaitHandle[] shows;
+        static System.Threading.EventWaitHandle busyEv;
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+        public static void Busy(bool on) { try { if (on) busyEv?.Set(); else busyEv?.Reset(); } catch { } }
+        static bool OtherBusy() { try { using (var h = System.Threading.EventWaitHandle.OpenExisting(@"Local\WhatOSAppBusy")) return h.WaitOne(0); } catch { return false; } }
+        static bool Newer()
+        {
+            if (VerText == "dev" || Args.Contains("--portable") || string.Equals(Path.GetFullPath(Application.ExecutablePath), InstExe, StringComparison.OrdinalIgnoreCase)) return false;
+            try { return File.Exists(InstExe) && new Version(FileVersionInfo.GetVersionInfo(InstExe).FileVersion) < new Version(Ver.Major, Ver.Minor, Ver.Build, 0); } catch { return false; }
+        }
+        static bool Only()
+        {
+            one = new System.Threading.Mutex(false, @"Local\WhatOSApp");
+            for (var i = 0; i < 40; i++)
+            {
+                try { owner = one.WaitOne(i == 0 ? 0 : 250); } catch (System.Threading.AbandonedMutexException) { owner = true; }
+                if (owner) break;
+                if (Newer() && !OtherBusy()) return true;
+                try
+                {
+                    using (var h = System.Threading.EventWaitHandle.OpenExisting(@"Local\WhatOSAppShow" + StartTab)) { AllowSetForegroundWindow(-1); h.Set(); return false; }
+                }
+                catch { }
+            }
+            if (!owner) return false;
+            busyEv = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\WhatOSAppBusy");
+            busyEv.Reset();
+            shows = Enumerable.Range(0, 5).Select(i => new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\WhatOSAppShow" + i)).ToArray();
+            return true;
+        }
+        static void Release()
+        {
+            if (shows != null) foreach (var s in shows) s.Dispose();
+            shows = null;
+            if (owner) try { one.ReleaseMutex(); } catch { }
+            owner = false;
+        }
+        public static void Watch(Action<int> show)
+        {
+            var w = shows;
+            if (w == null) return;
+            new System.Threading.Thread(() => { try { while (true) show(System.Threading.WaitHandle.WaitAny(w)); } catch { } }) { IsBackground = true }.Start();
+        }
+
         static bool Install()
         {
             if (VerText == "dev" || Args.Contains("--portable")) return false;
@@ -41,6 +87,7 @@ namespace WhatOS
                     File.Copy(self, InstExe, true);
                     Register(true);
                 }
+                Release();
                 Process.Start(new ProcessStartInfo(InstExe, string.Join(" ", Args.Select(x => "\"" + x + "\""))) { UseShellExecute = false });
                 return true;
             }
@@ -92,6 +139,7 @@ namespace WhatOS
             {
                 if (!File.Exists(n)) return false;
                 if (new FileInfo(n).Length < 500000) { File.Delete(n); return false; }
+                try { if (VerText != "dev" && new Version(FileVersionInfo.GetVersionInfo(n).FileVersion) <= new Version(Ver.Major, Ver.Minor, Ver.Build, 0)) { File.Delete(n); return false; } } catch { }
                 File.Move(exe, exe + ".old");
                 File.Move(n, exe);
                 Process.Start(new ProcessStartInfo(exe, string.Join(" ", Args.Select(x => "\"" + x + "\"")) + " --after " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
@@ -130,7 +178,7 @@ namespace WhatOS
         static void Main(string[] args)
         {
             var a = string.Join(" ", args).ToLowerInvariant();
-            StartTab = a.Contains("updates") ? 1 : a.Contains("--uninstall") ? 3 : 0;
+            StartTab = a.Contains("updates") ? 1 : a.Contains("--uninstall") ? 3 : a.Contains("--result") ? 4 : 0;
             Directory.CreateDirectory(Work);
             var ai = Array.IndexOf(args, "--after");
             if (ai >= 0)
@@ -143,10 +191,13 @@ namespace WhatOS
             if (ci >= 0) { Cleaner.Clean((ci + 1 < args.Length ? args[ci + 1] : "temp,shader").Split(',')); return; }
             if (args.Contains("--apply-recommended"))
             {
-                MainForm.Manage("-Action firstrun");
+                var fr = MainForm.Manage("-Action firstrun") as Dictionary<string, object>;
+                var rs = fr != null && fr.ContainsKey("result") ? fr["result"] as Dictionary<string, object> : null;
+                if (rs != null && true.Equals(rs["done"])) Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--result") { UseShellExecute = false });
                 return;
             }
-            if (ApplyPending()) return;
+            if (!Only()) return;
+            if (ApplyPending()) { Release(); return; }
             if (Install()) return;
             AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
             {
@@ -171,7 +222,14 @@ namespace WhatOS
         {
             using (var r = Res(name))
             {
-                if (File.Exists(path) && new FileInfo(path).Length == r.Length) return;
+                if (File.Exists(path) && new FileInfo(path).Length == r.Length)
+                    try
+                    {
+                        using (var h = System.Security.Cryptography.SHA256.Create()) using (var f = File.OpenRead(path))
+                            if (h.ComputeHash(f).SequenceEqual(h.ComputeHash(r))) return;
+                        r.Position = 0;
+                    }
+                    catch (IOException) { r.Position = 0; }
                 for (var i = 0; ; i++)
                 {
                     try { using (var f = File.Create(path)) r.CopyTo(f); return; }
@@ -286,11 +344,22 @@ namespace WhatOS
             using (var b = new Bitmap(r))
                 Icon = Icon.FromHandle(b.GetHicon());
             Load += async (s, e) => await Init();
+            Shown += (s, e) => Program.Watch(t => { try { BeginInvoke((Action)(() => Front(t))); } catch { } });
             FormClosing += (s, e) =>
             {
                 if (job != null && !job.HasExited && MessageBox.Show(this, "WhatOS is still preparing. Stop and close?", "WhatOS", MessageBoxButtons.YesNo) != DialogResult.Yes) e.Cancel = true;
                 else if (job != null && !job.HasExited) try { job.Kill(); } catch { }
             };
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
+        void Front(int tab)
+        {
+            if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, 9);
+            Activate();
+            SetForegroundWindow(Handle);
+            if (tab > 0) { Program.StartTab = tab; Send(new { type = "goto", tab }); }
         }
 
         static bool HasRuntime()
@@ -372,9 +441,27 @@ namespace WhatOS
             {
                 switch (cmd)
                 {
-                    case "freevss": Task.Run(() => { try { Ps("vssadmin delete shadows /for=C: /all /quiet | Out-Null"); Send(new { type = "info", info = Info() }); } catch (Exception ex) { Send(new { type = "error", msg = "Could not delete restore points: " + ex.Message }); } }); break;
-                    case "info": Task.Run(() => { try { var lp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WhatOS", "last.json"); if (File.Exists(lp)) Send(new { type = "last", picks = json.DeserializeObject(File.ReadAllText(lp)) }); Send(new { type = "info", info = Info() }); } catch (Exception ex) { Send(new { type = "error", msg = "Could not read this PC: " + ex.Message }); } }); break;
+                    case "makeroom":
+                        {
+                            var need = Convert.ToInt64(m["need"]);
+                            Task.Run(() =>
+                            {
+                                try
+                                {
+                                    var sp = Path.Combine(Program.Work, "room.ps1");
+                                    Program.Extract("payload.room.ps1", sp);
+                                    var o = Ps("& '" + sp.Replace("'", "''") + "' -Need " + need);
+                                    File.AppendAllText(Path.Combine(Program.Work, "manage.log"), DateTime.Now + " makeroom " + need + "\r\n" + o + "\r\n");
+                                    Send(new { type = "room", data = json.DeserializeObject(o), info = Info() });
+                                }
+                                catch (Exception ex) { Send(new { type = "room", err = ex.Message }); }
+                            });
+                            break;
+                        }
+                    case "info": Task.Run(() => { try { var lp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WhatOS", "last.json"); if (File.Exists(lp)) Send(new { type = "last", picks = json.DeserializeObject(File.ReadAllText(lp)) }); Send(new { type = "info", info = Info() }); } catch (Exception ex) { Send(new { type = "error", cmd = "info", msg = "Could not read this PC: " + ex.Message }); } }); break;
                     case "browseIso": BrowseIso(); break;
+                    case "setsave": SaveSettings(m["data"]); break;
+                    case "setopen": OpenSettings(m["to"] as string); break;
                     case "hello": SendJob(); break;
                     case "jobclear": if (job == null || job.HasExited) jobPicks = null; break;
                     case "prepare": Prepare(m["picks"] as Dictionary<string, object>); break;
@@ -386,7 +473,7 @@ namespace WhatOS
                         try { var prev = File.Exists(vf) ? File.ReadAllText(vf).Trim() : null; Directory.CreateDirectory(Path.GetDirectoryName(vf)); File.WriteAllText(vf, Program.VerText); if (prev != null && prev != Program.VerText) Send(new { type = "selfupd", updated = Program.VerText }); } catch { }
                         var t = Program.FetchUpdate(); if (t != null) Send(new { type = "selfupd", ready = t });
                     }); break;
-                    case "selfrestart": if (Program.ApplyPending()) Close(); break;
+                    case "selfrestart": if (job != null && !job.HasExited) { Send(new { type = "error", cmd = "selfrestart", msg = "Wait until the installer is ready, then update." }); break; } if (Program.ApplyPending()) Close(); break;
                     case "gm": { var act = m["act"] as string; var gc = m.ContainsKey("cfg") ? m["cfg"] : null; if (act == "add") { AddGame(); break; } Task.Run(() => { try { Gm(act, gc); } catch (Exception ex) { Send(new { type = "gm", err = ex.Message }); } }); break; }
                     case "fav":
                         {
@@ -424,11 +511,11 @@ namespace WhatOS
                     case "sysinfo": Task.Run(() => SendCached("sysinfo", SysInfo)); break;
                     case "health": Task.Run(() => SendCached("health", Health)); break;
                     case "clearram": Task.Run(() => { try { var r = @"C:\Program Files\WhatOS\WhatOSRam.exe"; if (!File.Exists(r)) { r = Path.Combine(Program.Work, "WhatOSRam.exe"); Program.Extract("payload.WhatOSRam.exe", r); } if (File.Exists(r)) Process.Start(r)?.WaitForExit(15000); Send(new { type = "stats", data = Stats() }); } catch { } }); break;
-                    case "manage": { var a = m["action"] as string; var id = m.ContainsKey("id") ? m["id"] as string : ""; if (a == "status") { Task.Run(() => SendCached("manage", () => Manage("-Action status"))); break; } Task.Run(() => { var o = Manage("-Action " + a + " -Id \"" + id + "\""); Send(o != null ? (object)new { type = "manage", data = o } : new { type = "manage", err = "WhatOS could not change this setting." }); }); break; }
+                    case "manage": { var a = m["action"] as string; var id = m.ContainsKey("id") ? m["id"] as string : ""; if (a == "status") { Task.Run(() => SendCached("manage", () => Manage("-Action status"))); break; } Task.Run(() => { if (!System.Text.RegularExpressions.Regex.IsMatch(a + id, "^[a-z0-9,:]*$")) return; var nm = m.ContainsKey("name") ? System.Text.RegularExpressions.Regex.Replace(m["name"] as string ?? "", @"[^\w .()\-]", "_") : ""; var o = Manage("-Action " + a + " -Id \"" + id + "\"" + (nm != "" ? " -Name \"" + nm + "\"" : "")); Send(o != null ? (object)new { type = "manage", data = o } : new { type = "manage", err = "WhatOS could not change this setting." }); }); break; }
                     case "updcheck": Task.Run(() => { try { var rf = Path.Combine(Program.Work, "remote.json"); using (var w = new System.Net.WebClient()) { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; w.DownloadFile(ManifestUrl, rf); } var o = Manage("-Action diff -Manifest \"" + rf + "\""); Send(new { type = "diff", data = o }); } catch (Exception ex) { Send(new { type = "diff", err = "Could not check for updates: " + ex.Message }); } }); break;
                     case "updapply": Task.Run(() => { var o = Manage("-Action update -Manifest \"" + Path.Combine(Program.Work, "remote.json") + "\""); Send(new { type = "updated", data = o }); }); break;
                     case "uninstall": Task.Run(() => { Manage("-Action restore"); Ps(@"
-Unregister-ScheduledTask -TaskName WhatOSUpdateCheck -Confirm:$false -EA 0
+Unregister-ScheduledTask -TaskName WhatOSUpdateCheck, WhatOSClean, WhatOSApply -Confirm:$false -EA 0
 Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WhatOS' -Recurse -Force -EA 0
 Remove-Item 'HKLM:\SOFTWARE\Classes\whatos', 'HKLM:\SOFTWARE\Classes\AppUserModelId\WhatOS', 'HKLM:\SOFTWARE\Classes\DesktopBackground\Shell\WhatOSClearRAM' -Recurse -Force -EA 0
 Unregister-ScheduledTask -TaskName WhatOSClearRAM -Confirm:$false -EA 0
@@ -455,12 +542,15 @@ Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Comman
 
         const string ManifestUrl = "https://raw.githubusercontent.com/alexander566/WhatOS/main/app/payload/tweaks.json";
 
+        static readonly object manageLock = new object();
         public static object Manage(string args)
         {
             var pay = Path.Combine(Program.Work, "payload");
             Directory.CreateDirectory(pay);
             Program.Extract("payload.manage.ps1", Path.Combine(pay, "manage.ps1"));
             Program.Extract("payload.tweaks.json", Path.Combine(pay, "tweaks.json"));
+            lock (manageLock)
+            {
             var p = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(pay, "manage.ps1") + "\" " + args)
             {
                 UseShellExecute = false,
@@ -473,6 +563,7 @@ Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Comman
             File.AppendAllText(Path.Combine(Program.Work, "manage.log"), DateTime.Now + " " + args + "\r\n" + o + "\r\n");
             var last = o.Split('\n').Select(x => x.Trim()).LastOrDefault(x => x.StartsWith("{"));
             return last == null ? null : new JavaScriptSerializer().DeserializeObject(last);
+            }
         }
 
         void SendCached(string type, Func<object> f)
@@ -1019,7 +1110,7 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
  edition=$(if($os.Caption -match 'Pro'){'Pro'}else{'Home'})
  uefi=($env:firmware_type -eq 'UEFI'); gpt=($d.PartitionStyle -eq 'GPT')
  disk=$d.FriendlyName; diskSize=$d.Size
- cSize=$c.Size; cFree=$v.SizeRemaining; cMin=$max; vss=@(Get-CimInstance Win32_ShadowCopy -EA 0).Count
+ cSize=$c.Size; cFree=$v.SizeRemaining; cMin=$max; vss=@(Get-CimInstance Win32_ShadowCopy -EA 0 | ?{ $_.VolumeName -eq $v.UniqueId }).Count
  bitlocker=$bl; parts=$parts; usbs=$usbs
  whatos=((Test-Path 'C:\ProgramData\WhatOS\state.json') -or (Test-Path 'C:\Windows\WhatOS\tweaks.json'))
 } | ConvertTo-Json -Compress -Depth 4");
@@ -1032,7 +1123,40 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
             {
                 if (d.ShowDialog(this) != DialogResult.OK) { Send(new { type = "iso", path = (string)null }); return; }
                 var f = new FileInfo(d.FileName);
-                Send(new { type = "iso", path = f.FullName, name = f.Name, size = f.Length });
+                Send(new { type = "iso", path = f.FullName, name = f.Name, size = f.Length, busy = true });
+                Task.Run(() =>
+                {
+                    object r = null;
+                    try
+                    {
+                        var sp = Path.Combine(Program.Work, "iso.ps1");
+                        Program.Extract("payload.iso.ps1", sp);
+                        r = json.DeserializeObject(Ps("& '" + sp.Replace("'", "''") + "' -Path '" + f.FullName.Replace("'", "''") + "'"));
+                    }
+                    catch { }
+                    Send(new { type = "isoinfo", path = f.FullName, info = r });
+                });
+            }
+        }
+
+        void SaveSettings(object data)
+        {
+            using (var d = new SaveFileDialog { Filter = "WhatOS settings (*.whatos)|*.whatos", FileName = "My settings.whatos", Title = "Save settings", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop) })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                File.WriteAllText(d.FileName, json.Serialize(data), new UTF8Encoding(false));
+                Send(new { type = "setsaved", name = Path.GetFileName(d.FileName) });
+            }
+        }
+
+        void OpenSettings(string to)
+        {
+            using (var d = new OpenFileDialog { Filter = "WhatOS settings (*.whatos)|*.whatos|All files|*.*", Title = "Pick a settings file" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                object o = null;
+                try { if (new FileInfo(d.FileName).Length < 262144) o = json.DeserializeObject(File.ReadAllText(d.FileName)); } catch { }
+                Send(new { type = "setfile", to, name = Path.GetFileNameWithoutExtension(d.FileName), data = o });
             }
         }
 
@@ -1064,7 +1188,7 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
             Directory.CreateDirectory(pay);
             foreach (var n in Assembly.GetExecutingAssembly().GetManifestResourceNames().Where(n => n.StartsWith("payload.")))
                 Program.Extract(n, Path.Combine(pay, n.Substring(8)));
-            try { File.Copy(Application.ExecutablePath, Path.Combine(pay, "WhatOS.exe"), true); } catch { }
+            try { File.Copy(Application.ExecutablePath, Path.Combine(pay, "WhatOS.exe"), true); } catch (Exception ex) { File.AppendAllText(Path.Combine(Program.Work, "manage.log"), DateTime.Now + " copy app: " + ex.Message + "\r\n"); }
             var over = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "pe.xml");
             if (File.Exists(over)) File.Copy(over, Path.Combine(pay, "pe.xml"), true);
             File.WriteAllText(Path.Combine(pay, "picks.json"), json.Serialize(picks), new UTF8Encoding(false));
@@ -1110,11 +1234,13 @@ $parts=@(Get-Partition -DiskNumber $d.Number | ?{ $_.Type -in 'Basic','IFS' } | 
             job.Exited += (s, e) =>
             {
                 me.WaitForExit();
+                Program.Busy(false);
                 bool err; lock (jobLines) err = jobLines.Any(x => x.StartsWith("error|"));
                 if (stream && me.ExitCode != 0 && !err) JobLine("error|Something went wrong. Log: %TEMP%\\WhatOS\\prepare.log");
                 Send(new { type = "exit", script, code = me.ExitCode });
             };
             job.Start();
+            Program.Busy(true);
             job.BeginOutputReadLine();
             job.BeginErrorReadLine();
         }
@@ -1134,12 +1260,20 @@ static class Cleaner
         ["thumbs"] = new[] { @"%LOCALAPPDATA%\Microsoft\Windows\Explorer" },
     };
     static bool Match(string id, string f) => id != "thumbs" || Path.GetFileName(f).StartsWith("thumbcache_", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f).StartsWith("iconcache_", StringComparison.OrdinalIgnoreCase);
+    static List<string> Dirs(string dir)
+    {
+        var r = new List<string>(); var st = new Stack<string>(); st.Push(dir);
+        while (st.Count > 0)
+            try { foreach (var x in Directory.GetDirectories(st.Pop())) if ((File.GetAttributes(x) & FileAttributes.ReparsePoint) == 0 && !string.Equals(x, WhatOS.Program.Work, StringComparison.OrdinalIgnoreCase)) { r.Add(x); st.Push(x); } } catch { }
+        return r;
+    }
     static IEnumerable<string> Files(string dir)
     {
         var st = new Stack<string>(); st.Push(dir);
         while (st.Count > 0)
         {
             var d = st.Pop(); string[] fs = null, ds = null;
+            if (string.Equals(d.TrimEnd('\\'), WhatOS.Program.Work, StringComparison.OrdinalIgnoreCase)) continue;
             try { fs = Directory.GetFiles(d); ds = Directory.GetDirectories(d); } catch { continue; }
             foreach (var f in fs) yield return f;
             foreach (var x in ds) try { if ((File.GetAttributes(x) & FileAttributes.ReparsePoint) == 0) st.Push(x); } catch { }
@@ -1173,7 +1307,7 @@ static class Cleaner
             foreach (var d in dirs.Select(E).Where(Directory.Exists))
             {
                 foreach (var f in Files(d).ToList()) if (Match(id, f)) try { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } catch { }
-                if (id != "thumbs") foreach (var x in Directory.GetDirectories(d, "*", SearchOption.AllDirectories).OrderByDescending(x => x.Length)) try { Directory.Delete(x); } catch { }
+                if (id != "thumbs") foreach (var x in Dirs(d).OrderByDescending(x => x.Length)) try { Directory.Delete(x); } catch { }
             }
             if (id == "dumps") try { File.Delete(E(@"%SystemRoot%\MEMORY.DMP")); } catch { }
         }
@@ -1210,7 +1344,8 @@ static class PowerPlans
     static bool Laptop => SystemInformation.PowerStatus.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery;
     public static object Do(string act, Dictionary<string, object> m)
     {
-        if (act == "use") Pc("/setactive " + m["id"]);
+        if (act == "add" && (string)m["id"] == "whatos") WhatOS.MainForm.Manage("-Action apply -Id power");
+        else if (act == "use") Pc("/setactive " + m["id"]);
         else if (act == "add")
         {
             var src = (string)m["id"] == "ultimate" ? "e9a42b02-d5df-448d-aa00-03f14749eb61" : "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
@@ -1232,7 +1367,7 @@ static class PowerPlans
         foreach (var o in Opts)
         {
             if (o[7] == "laptop" && !Laptop) continue;
-            var q = System.Text.RegularExpressions.Regex.Match(Pc("/q SCHEME_CURRENT " + o[3] + " " + o[4]), @"Current AC Power Setting Index:\s*0x([0-9a-f]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var q = System.Text.RegularExpressions.Regex.Match(Pc("/q SCHEME_CURRENT " + o[3] + " " + o[4]), @"0x([0-9a-f]+)\s+[^\r\n]*?0x[0-9a-f]+\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (!q.Success) continue;
             opts.Add(new { id = o[0], name = o[1], desc = o[2], on = Convert.ToInt64(q.Groups[1].Value, 16).ToString() == o[5] });
         }

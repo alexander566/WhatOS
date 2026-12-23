@@ -2,19 +2,21 @@
 setlocal enabledelayedexpansion
 set T=%1
 set H=%2
-set MITIG=1& set DEF=1& set XBOX=1& set STORE=1& set EDGE=1& set KEEPAPPS=Notepad Photos ScreenSketch WindowsTerminal WindowsCalculator Paint WindowsCamera
+set MITIG=1& set DEF=1& set XBOX=1& set STORE=1& set EDGE=1& set PRINT=1& set BIO=1& set KEEPAPPS=Notepad Photos ScreenSketch WindowsTerminal WindowsCalculator Paint WindowsCamera
 if exist %H%:\whatos\choices.cmd call %H%:\whatos\choices.cmd
-echo choices MITIG=%MITIG% DEF=%DEF% XBOX=%XBOX% STORE=%STORE% EDGE=%EDGE% KEEPAPPS=%KEEPAPPS%
+echo choices MITIG=%MITIG% DEF=%DEF% XBOX=%XBOX% STORE=%STORE% EDGE=%EDGE% PRINT=%PRINT% BIO=%BIO% KEEPAPPS=%KEEPAPPS%
 
 reg load HKLM\OSYS %T%:\Windows\System32\config\SYSTEM >nul
 set S=HKLM\OSYS\ControlSet001\Services
 set N=0
-for %%V in (MapsBroker CDPUserSvc TrkWks edgeupdate edgeupdatem WSAIFabricSvc whesvc DiagTrack PcaSvc InventorySvc Spooler PrintNotify SysMain WerSvc wercplsupport wisvc WdiServiceHost WdiSystemHost Wecsvc dmwappushservice RetailDemo WpcMonSvc PhoneSvc DPS TroubleshootingSvc DusmSvc SEMgrSvc SCardSvr ScDeviceEnum SCPolicySvc WMPNetworkSvc DisplayEnhancementService lmhosts CDPSvc WbioSrvc) do call :svc %%V 4
+for %%V in (MapsBroker CDPUserSvc TrkWks edgeupdate edgeupdatem WSAIFabricSvc whesvc DiagTrack PcaSvc InventorySvc SysMain WerSvc wercplsupport wisvc WdiServiceHost WdiSystemHost Wecsvc dmwappushservice RetailDemo WpcMonSvc PhoneSvc DPS TroubleshootingSvc DusmSvc SEMgrSvc SCardSvr ScDeviceEnum SCPolicySvc WMPNetworkSvc DisplayEnhancementService lmhosts CDPSvc) do call :svc %%V 4
 call :svc lfsvc 3
 call :svc WaaSMedicSvc 4
 call :svc UsoSvc 4
 call :svc wuauserv 3
 call :svc WinHttpAutoProxySvc 3
+if "%PRINT%"=="0" for %%V in (Spooler PrintNotify) do call :svc %%V 4
+if "%BIO%"=="0" call :svc WbioSrvc 4
 if "%XBOX%"=="0" for %%V in (XblAuthManager XblGameSave XboxNetApiSvc) do call :svc %%V 4
 if "%DEF%"=="0" for %%V in (WinDefend WdBoot WdFilter WdNisDrv WdNisSvc Sense SecurityHealthService wscsvc MDCoreSvc webthreatdefsvc webthreatdefusersvc) do call :svc %%V 4
 echo services off !N!
@@ -63,6 +65,7 @@ copy /y %H%:\whatos\edge.ps1 %T%:\Windows\WhatOS\ >nul
 copy /y %H%:\whatos\updates.ps1 %T%:\Windows\WhatOS\ >nul
 copy /y %H%:\whatos\update-check.ps1 %T%:\Windows\WhatOS\ >nul
 copy /y %H%:\whatos\tweaks.json %T%:\Windows\WhatOS\ >nul
+if exist %H%:\whatos\settings.json copy /y %H%:\whatos\settings.json %T%:\Windows\WhatOS\ >nul
 if exist %H%:\whatos\WhatOS.exe mkdir "%T%:\Program Files\WhatOS" 2>nul
 if exist %H%:\whatos\WhatOS.exe copy /y %H%:\whatos\WhatOS.exe "%T%:\Program Files\WhatOS\" >nul
 if exist %H%:\whatos\WhatOSLink.exe copy /y %H%:\whatos\WhatOSLink.exe "%T%:\Program Files\WhatOS\" >nul

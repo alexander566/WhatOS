@@ -18,6 +18,7 @@ static class G
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "WhatOS");
     static string F(string n) => Path.Combine(Dir, n);
     const string High = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+    const string Ours = "57484154-4f53-4000-8000-506f77657231";
     static readonly JavaScriptSerializer J = new JavaScriptSerializer();
     static readonly Regex Helper = new Regex(@"crash|report|launcher|setup|install|redist|unins|update|patch|helper|anticheat|beservice|battleye|webhelper|cefprocess|dxsetup|prereq|touchup|^(leagueclient|riotclient)|server\.exe$", RegexOptions.IgnoreCase);
     static readonly string[] Bg = { "discord", "steam", "steamwebhelper", "epicgameslauncher", "epicwebhelper", "chrome", "msedge", "msedgewebview2", "firefox", "brave", "opera", "opera_gx", "vivaldi", "spotify", "onedrive", "teams", "ms-teams", "battle.net", "eadesktop", "eabackgroundservice", "upc", "ubisoftconnect", "galaxyclient", "overwolf", "obs64", "whatsapp", "telegram", "slack", "zoom", "searchhost", "phoneexperiencehost", "widgets", "msedgeupdate", "googleupdate" };
@@ -196,10 +197,12 @@ static class G
     static void SetPlan()
     {
         var cur = Regex.Match(PowerCfg("/getactivescheme"), "[0-9a-f]{8}-[0-9a-f-]{27}").Value;
-        if (cur == High) return;
-        if (!PowerCfg("/list").Contains(High)) PowerCfg("/duplicatescheme " + High + " " + High);
+        if (cur == High || cur == Ours) return;
+        var all = PowerCfg("/list");
+        var plan = all.Contains(Ours) ? Ours : High;
+        if (!all.Contains(plan)) PowerCfg("/duplicatescheme " + High + " " + High);
         prevPlan = cur.Length > 0 ? cur : null;
-        PowerCfg("/setactive " + High);
+        PowerCfg("/setactive " + plan);
     }
 
     static string PowerCfg(string args)
