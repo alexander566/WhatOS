@@ -84,6 +84,20 @@ public static class WhatRoom {
  public static int MoveTo(string path, long lcn) {
   using (var h = OpenStream(path)) { if (h.IsInvalid) return Marshal.GetLastWin32Error(); var x = Extents(h); if (x.Count == 0) return -1; return Move(h, x[0][0], lcn, (int)x[0][2]) ? 0 : Marshal.GetLastWin32Error(); }
  }
+ static long usnMax, usnDelta;
+ public static bool UsnOff() {
+  var o = new byte[80]; int r;
+  if (!DeviceIoControl(vol, 0x900F4, null, 0, o, o.Length, out r, IntPtr.Zero)) return false;
+  usnMax = BitConverter.ToInt64(o, 40); usnDelta = BitConverter.ToInt64(o, 48);
+  var i = new byte[16]; Buffer.BlockCopy(o, 0, i, 0, 8); i[8] = 3;
+  if (!DeviceIoControl(vol, 0x900F8, i, 16, null, 0, out r, IntPtr.Zero)) { usnMax = 0; throw new Win32Exception(); }
+  return true;
+ }
+ public static bool UsnOn() {
+  if (usnMax == 0) return true;
+  var i = new byte[16]; int r; BitConverter.GetBytes(usnMax).CopyTo(i, 0); BitConverter.GetBytes(usnDelta).CopyTo(i, 8);
+  bool ok = DeviceIoControl(vol, 0x900E7, i, 16, null, 0, out r, IntPtr.Zero); if (ok) usnMax = 0; return ok;
+ }
  public static long FreeNearEnd() { var m = Bitmap(); for (long c = Total - 2; c > 0; c--) if (!Used(m, c)) return c; return -1; }
  public static long UsedFrom(long cut) { long n = 0; foreach (var r in Runs(Bitmap(), cut, Total, true)) n += r[1]; return n; }
  public static long Pass(long cut) {
@@ -132,7 +146,7 @@ $want = $Need + 2GB
 function Room { $c.Size - (Get-PartitionSupportedSize -DriveLetter C).SizeMin }
 function Freeable { (Get-Volume -DriveLetter C).SizeRemaining }
 $room = Room
-$err = ''
+$err = ''; $usn = 0
 if ($room -lt $want -and -not $Measure -and (Freeable) -gt $want + 1GB) {
     $id = (Get-Volume -DriveLetter C).UniqueId
     foreach ($s in @(Get-CimInstance Win32_ShadowCopy -EA 0 | ? { $_.VolumeName -eq $id })) { try { $s | Remove-CimInstance -EA Stop } catch { $err = "restore points: $($_.Exception.Message)" } }
@@ -142,9 +156,13 @@ if ($room -lt $want -and -not $Measure -and (Freeable) -gt $want + 1GB) {
             $null = [WhatRoom]::UsedFrom([long]0)
             $cut = [WhatRoom]::Total - [long][math]::Ceiling(($want + 256MB * ($try + 1)) / [WhatRoom]::Cluster)
             for ($i = 0; $i -lt 6; $i++) { if ([WhatRoom]::Pass($cut) -eq 0) { break } }
+            if (@([WhatRoom]::Stuck) -match '\$UsnJrnl') {
+                try { if ([WhatRoom]::UsnOff()) { $usn++; for ($i = 0; $i -lt 3; $i++) { if ([WhatRoom]::Pass($cut) -eq 0) { break } } } }
+                catch { $err = "change journal: $($_.Exception.Message)" } finally { if (-not [WhatRoom]::UsnOn()) { $err = 'change journal not made again' } }
+            }
             $room = Room
         }
     } catch { $err = $_.Exception.Message } finally { [WhatRoom]::Close() }
 }
 $stuck = @([WhatRoom]::Stuck | ? { $_ -notmatch '^\\\$' } | % { $_ -replace '::?\$.*$', '' } | select -Unique -First 3)
-[pscustomobject]@{ room = $room; min = $c.Size - $room; ok = ($room -ge $want); movedMB = [math]::Round([WhatRoom]::Moved * [WhatRoom]::Cluster / 1MB); files = [WhatRoom]::Files; stuck = $stuck; sys = @([WhatRoom]::Stuck | ? { $_ -match '^\\\$' }); err = $err } | ConvertTo-Json -Compress
+[pscustomobject]@{ room = $room; min = $c.Size - $room; ok = ($room -ge $want); movedMB = [math]::Round([WhatRoom]::Moved * [WhatRoom]::Cluster / 1MB); files = [WhatRoom]::Files; stuck = $stuck; sys = @([WhatRoom]::Stuck | ? { $_ -match '^\\\$' }); usn = $usn; err = $err } | ConvertTo-Json -Compress

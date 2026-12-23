@@ -182,7 +182,18 @@ Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAct
             catch { try { if (!File.Exists(exe) && File.Exists(exe + ".old")) File.Move(exe + ".old", exe); } catch { } return false; }
         }
 
+        static bool FetchFailed;
         public static string FetchUpdate()
+        {
+            for (var i = 0; ; i++)
+            {
+                FetchFailed = false;
+                var t = FetchOnce();
+                if (!FetchFailed || i == 2) return t;
+                System.Threading.Thread.Sleep(15000);
+            }
+        }
+        static string FetchOnce()
         {
             var exe = Application.ExecutablePath;
             if (VerText == "dev") return null;
@@ -206,7 +217,7 @@ Register-ScheduledTask -TaskName WhatOSUpdateCheck -Action (New-ScheduledTaskAct
                 File.Move(exe + ".part", exe + ".new");
                 return tag;
             }
-            catch { try { File.Delete(exe + ".part"); } catch { } return null; }
+            catch (Exception ex) { FetchFailed = true; try { File.AppendAllText(Path.Combine(Work, "manage.log"), DateTime.Now + " update check: " + ex.Message + "\r\n"); File.Delete(exe + ".part"); } catch { } return null; }
         }
 
         [STAThread]
