@@ -205,6 +205,10 @@ set R=0
 copy /y X:\appx.txt %H%:\whatos\appx.txt >nul
 for /f "tokens=3" %%P in ('findstr /b /c:"PackageName" X:\appx.txt') do call :rm %%P
 echo appx removed !R!
+for %%F in (WorkFolders-Client SmbDirect Printing-Foundation-InternetPrinting-Client) do dism /Image:%T%:\ /Disable-Feature /FeatureName:%%F >nul && echo   feature off %%F
+dism /Image:%T%:\ /Get-Capabilities > X:\caps.txt
+for /f "tokens=4" %%P in ('findstr /i "StepsRecorder MathRecognizer PowerShell.ISE" X:\caps.txt') do dism /Image:%T%:\ /Remove-Capability /CapabilityName:%%P >nul && echo   capability removed %%P
+del /f /q "%T%:\ProgramData\Microsoft\Windows\Start Menu\Programs\Accessories\Windows Media Player Legacy.lnk" >nul 2>&1
 
 call :del %T%:\Windows\System32\OneDriveSetup.exe
 if "%DEF%"=="0" for %%D in ("%T%:\Program Files\Windows Defender" "%T%:\Program Files (x86)\Windows Defender" "%T%:\Program Files\Windows Defender Advanced Threat Protection" "%T%:\ProgramData\Microsoft\Windows Defender" "%T%:\Windows\System32\drivers\wd") do call :rd %%D

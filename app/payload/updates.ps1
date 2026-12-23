@@ -15,6 +15,10 @@ if (Test-Path "$st\wu.all") {
  } catch { "services after update: $($_.Exception.Message)" | Add-Content $log }
  $r = dism /Online /Cleanup-Image /StartComponentCleanup /ResetBase /Quiet 2>&1; "cleanup exit $LASTEXITCODE" | Add-Content $log
  if((Get-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive -EA 0).DisableFileSyncNGSC -eq 1){ foreach($f in "$env:windir\System32\OneDriveSetup.exe","$env:windir\SysWOW64\OneDriveSetup.exe"){ if(Test-Path $f){ takeown.exe /f $f /a 2>&1 | Out-Null; icacls.exe $f /grant '*S-1-5-32-544:F' 2>&1 | Out-Null; Remove-Item $f -Force -EA 0; "OneDrive setup removed: $(-not (Test-Path $f))" | Add-Content $log } } }
+ Stop-Service wuauserv,bits -Force -EA 0
+ Get-ChildItem "$env:windir\SoftwareDistribution\Download" -Force -EA 0 | Remove-Item -Recurse -Force -EA 0
+ Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Accessories\Windows Media Player Legacy.lnk" -Force -EA 0
+ "update files left $([int]((Get-ChildItem "$env:windir\SoftwareDistribution\Download" -Recurse -File -Force -EA 0 | measure Length -Sum).Sum/1MB)) MB" | Add-Content $log
  Set-Content "$st\cleanup.done" (Get-Date)
  Unregister-ScheduledTask -TaskName WhatOSUpdate -Confirm:$false -EA 0
  "end $(Get-Date)" | Add-Content $log
