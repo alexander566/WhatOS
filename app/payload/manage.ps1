@@ -57,8 +57,55 @@ function Data-Tasks($o) {
     if (-not $script:sched) { $script:sched = New-Object -ComObject Schedule.Service; $script:sched.Connect() }
     foreach ($p in $o.tasks) { $i = $p.LastIndexOf('\'); try { $script:sched.GetFolder('\Microsoft\Windows\' + $p.Substring(0, $i)).GetTask($p.Substring($i + 1)) } catch {} }
 }
+function Hags-Live {
+    if ($null -ne $script:hagsLive) { return $script:hagsLive }
+    $script:hagsLive = $false
+    try {
+        Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class WhatHags {
+    [StructLayout(LayoutKind.Sequential)] struct A { public uint h; public uint lo; public int hi; public uint n; public uint m; }
+    [StructLayout(LayoutKind.Sequential)] struct E { public uint n; public IntPtr p; }
+    [StructLayout(LayoutKind.Sequential)] struct Q { public uint h; public uint t; public IntPtr p; public uint s; }
+    [DllImport("gdi32.dll")] static extern int D3DKMTEnumAdapters2(ref E e);
+    [DllImport("gdi32.dll")] static extern int D3DKMTQueryAdapterInfo(ref Q q);
+    [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref uint h);
+    public static bool On() {
+        var e = new E(); if (D3DKMTEnumAdapters2(ref e) != 0 || e.n == 0) return false;
+        int z = Marshal.SizeOf(typeof(A)); bool r = false; e.p = Marshal.AllocHGlobal((int)(z * e.n)); IntPtr b = Marshal.AllocHGlobal(4);
+        if (D3DKMTEnumAdapters2(ref e) == 0) for (int i = 0; i < e.n; i++) {
+            var a = (A)Marshal.PtrToStructure(IntPtr.Add(e.p, i * z), typeof(A)); Marshal.WriteInt32(b, 0);
+            var q = new Q { h = a.h, t = 70, p = b, s = 4 };
+            if (D3DKMTQueryAdapterInfo(ref q) == 0 && (Marshal.ReadInt32(b) & 3) == 3) r = true;
+            D3DKMTCloseAdapter(ref a.h);
+        }
+        Marshal.FreeHGlobal(b); Marshal.FreeHGlobal(e.p); return r;
+    }
+}
+'@
+        $script:hagsLive = [WhatHags]::On()
+    } catch {}
+    $script:hagsLive
+}
+function Parts($v) { @("$v" -split ';' | % { $_.Trim() } | ? { $_ }) }
+function Eff($o) {
+    $c = Get-Op $o
+    if ($null -ne $c -or -not $o.r) { return $c }
+    if ($o.def -eq 'hags') { return $(if (Hags-Live) { '2' } else { '1' }) }
+    if ($null -ne $o.def) { return (Norm $o.def) }
+    if ($o.PSObject.Properties.Name -contains 'd') { return (Norm $o.d) }
+    $null
+}
 function Get-Op($o) {
-    if ($o.r) { $v = $null; try { $v = Get-ItemPropertyValue (RegPath $o.r) $o.n -EA Stop } catch {}; return (Norm $v) }
+    if ($o.r) {
+        $v = $null; try { $v = Get-ItemPropertyValue (RegPath $o.r) $o.n -EA Stop } catch {}
+        if ($o.merge) {
+            $have = Parts $v
+            if (@(Parts $o.v | ? { $_.Split('=')[0] -ne $o.merge -and $have -notcontains $_ }).Count) { return $null }
+            return $o.v
+        }
+        return (Norm $v)
+    }
     if ($o.s) { $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$($o.s)"; if (-not (Test-Path $k)) { return 'n/a' }; return (Norm (Get-ItemPropertyValue $k Start -EA 0)) }
     switch ($o.ps) {
         'power' { if ((powercfg /getactivescheme) -match $whatScheme) { 'on' } else { 'off' } }
@@ -88,7 +135,16 @@ function Target($o, $on) {
 function Set-Op($o, $on) {
     if ($o.r) {
         $p = RegPath $o.r
-        $want = if ($on) { $o.v } elseif ($o.PSObject.Properties.Name -contains 'd') { $o.d } else { $null }
+        if ($o.merge) {
+            $have = @(Parts (Get-ItemProperty $p -EA 0).($o.n)); $keep = @($have | % { $_.Split('=')[0] }) -contains $o.merge
+            $mine = @(Parts $o.v | ? { -not $keep -or $_.Split('=')[0] -ne $o.merge }); $keys = @($mine | % { $_.Split('=')[0] })
+            $l = @($have | ? { $keys -notcontains $_.Split('=')[0] }); if ($on) { $l = $mine + $l }
+            if (-not $l.Count) { Remove-ItemProperty $p $o.n -EA 0; return }
+            if (-not (Test-Path $p)) { New-Item $p -Force | Out-Null }
+            New-ItemProperty $p $o.n -PropertyType String -Value (($l -join ';') + ';') -Force | Out-Null
+            return
+        }
+        $want = if ($Action -eq 'restore' -and $null -ne $o.def) { $null } elseif ($on) { $o.v } elseif ($o.PSObject.Properties.Name -contains 'd') { $o.d } else { $null }
         if ($null -eq $want) { Remove-ItemProperty $p $o.n -EA 0; return }
         if (-not (Test-Path $p)) { New-Item $p -Force | Out-Null }
         $t = if ($o.t) { $o.t } else { 'DWord' }
@@ -146,7 +202,7 @@ function Set-Op($o, $on) {
 function GState($g) {
     $on = 0; $off = 0; $n = 0
     foreach ($o in $g.ops) {
-        $c = Get-Op $o
+        $c = Eff $o
         if ($c -eq 'n/a') { continue }
         $n++
         if ($c -eq (Target $o $true)) { $on++ } elseif ($c -eq (Target $o $false)) { $off++ }
@@ -203,7 +259,7 @@ function Run-Set($s, $T, $why, $al) {
     $bad = @(foreach ($g in $gs) {
         $st = GState $g; $w = $T[$g.id]
         if ($st -ne $(if ($w) { 'on' } else { 'off' }) -and $st -ne 'n/a') {
-            $o = @($g.ops | ? { $c = Get-Op $_; $c -ne 'n/a' -and $c -ne (Target $_ $w) } | % { "$($_.r)$($_.s)$($_.ps) $($_.n) is '$(Get-Op $_)'" }) -join '; '
+            $o = @($g.ops | ? { $c = Eff $_; $c -ne 'n/a' -and $c -ne (Target $_ $w) } | % { "$($_.r)$($_.s)$($_.ps) $($_.n) is '$(Get-Op $_)'" }) -join '; '
             if ($al) { "  NOT SET $($g.id): $o" | Add-Content $al }
             [pscustomobject]@{ id = $g.id; why = $o }
         }
@@ -217,6 +273,7 @@ function Write-Result($T, $bad, $src, $nm, $done) {
 }
 
 $knownPs = 'power', 'dyntick', 'hiber', 'reserved', 'classic', 'clearram', 'deskmenu', 'memcomp', 'nagle', 'anim', 'datatasks', 'onedrive'
+function OpKey($o) { $o | select * -ExcludeProperty d, def, merge | ConvertTo-Json -Compress -Depth 4 }
 function Changes($s) {
     $of = if (Test-Path $i) { $i } elseif (Test-Path $b) { $b }
     $old = @{}; if ($of) { (Get-Content $of -Raw | ConvertFrom-Json).groups | % { $old[$_.id] = @($_.ops) } }
@@ -228,14 +285,14 @@ function Changes($s) {
         $ops = @($g.ops)
         if ($mine -and -not $dud) {
             if (-not $had) { continue }
-            $was = @($old[$g.id] | % { $_ | ConvertTo-Json -Compress -Depth 4 })
-            $ops = @($g.ops | ? { $was -notcontains ($_ | ConvertTo-Json -Compress -Depth 4) })
+            $was = @($old[$g.id] | % { OpKey $_ })
+            $ops = @($g.ops | ? { $was -notcontains (OpKey $_) })
         } else {
             if (-not $g.rec -or ($had -and -not $dud -and -not (Test-Path C:\Windows\WhatOS))) { continue }
             $st = GState $g
             if ($st -in 'on', 'n/a' -or ($had -and $st -eq 'mixed' -and @($g.ops | ? { $_.s }).Count)) { continue }
         }
-        $ops = @($ops | ? { $c = Get-Op $_; $c -ne 'n/a' -and $c -ne (Target $_ $true) })
+        $ops = @($ops | ? { $c = Eff $_; $c -ne 'n/a' -and $c -ne (Target $_ $true) })
         if ($ops.Count) { [pscustomobject]@{ id = $g.id; name = $g.name; desc = $g.desc; new = -not $mine; ops = $ops } }
     }
 }
@@ -298,6 +355,7 @@ switch ($Action) {
                 $o = $ops[$i]; $b = @($h.before)[$i]
                 if ($b -eq 'n/a') { continue }
                 if ($o.ps) { Set-Op $o ($b -eq 'on') }
+                elseif ($o.merge) { Set-Op $o ($b -eq $o.v) }
                 elseif ($b -eq (Target $o $true)) { Set-Op $o $true }
                 elseif ($b -eq (Target $o $false)) { Set-Op $o $false }
                 elseif ($o.r) { $p = RegPath $o.r; if ($null -eq $b) { Remove-ItemProperty $p $o.n -EA 0 } else { $t = if ($o.t) { $o.t } else { 'DWord' }; $v = if ($t -eq 'DWord') { $x = [long]$b; if ($x -gt 2147483647) { $x -= 4294967296 }; [int]$x } else { $b }; New-ItemProperty $p $o.n -PropertyType $t -Value $v -Force | Out-Null } }
@@ -312,8 +370,8 @@ switch ($Action) {
         $ch = @(Changes $S); $S | Add-Member failed @() -Force
         foreach ($c in $ch) {
             $g = $M.groups | ? id -eq $c.id; $before = Snap $g
-            foreach ($pass in 1, 2) { foreach ($o in $c.ops) { if ((Get-Op $o) -ne (Target $o $true)) { Set-Op $o $true } } }
-            if (@($c.ops | ? { (Get-Op $_) -ne (Target $_ $true) }).Count) { $S.failed += $g.name }
+            foreach ($pass in 1, 2) { foreach ($o in $c.ops) { if ((Eff $o) -ne (Target $o $true)) { Set-Op $o $true } } }
+            if (@($c.ops | ? { (Eff $_) -ne (Target $_ $true) }).Count) { $S.failed += $g.name }
             else { $S.applied = @(@($S.applied) + $g.id | select -Unique) }
             Log $S 'update' $g $before
         }
@@ -329,7 +387,8 @@ switch ($Action) {
         exit
     }
     'restore' {
-        foreach ($g in $M.groups) { if ((GState $g) -ne 'off') { Do-Set $S $g $false 'restore' } }
+        foreach ($g in $M.groups) { if ((GState $g) -ne 'off' -or @($g.ops | ? { $null -ne $_.def }).Count) { Do-Set $S $g $false 'restore' } }
+        $S.applied = @()
         Remove-Item $rf -Force -EA 0
         Set-Content "$dir\noupdatecheck" 1
         $bk = Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked' -EA 0

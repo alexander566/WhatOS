@@ -586,7 +586,8 @@
      "r": "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences",
      "n": "DirectXUserGlobalSettings",
      "t": "String",
-     "v": "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;AutoHDREnable=0;"
+     "v": "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;AutoHDREnable=0;",
+     "merge": "AutoHDREnable"
     }
    ],
    "page": "tweaks",
@@ -765,7 +766,9 @@
     {
      "r": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
      "n": "HwSchMode",
-     "v": 2
+     "v": 2,
+     "d": 1,
+     "def": "hags"
     }
    ],
    "rec": true
@@ -794,7 +797,9 @@
     {
      "r": "HKCU\\Software\\Microsoft\\GameBar",
      "n": "AutoGameModeEnabled",
-     "v": 1
+     "v": 1,
+     "d": 0,
+     "def": 1
     }
    ],
    "page": "tweaks",
